@@ -42,19 +42,19 @@ while [[ -n $cws_mappings ]]; do
     cws_mappings=${cws_mappings#$'\n'}
     cws_line_number=$((cws_line_number + 1))
     cws_line=${cws_line%$'\r'}
-    cws_line=${cws_line#"${cws_line%%[!$cws_padding]*}"}
+    cws_line=${cws_line#"${cws_line%%[!"$cws_padding"]*}"}
     [[ -z $cws_line || $cws_line == \#* ]] && continue
     [[ $cws_line == *=* ]] || cws_die ".secrets:$cws_line_number: expected NAME=ENTRY"
 
     cws_name=${cws_line%%=*}
-    cws_name=${cws_name%"${cws_name##*[!$cws_padding]}"}
+    cws_name=${cws_name%"${cws_name##*[!"$cws_padding"]}"}
     cws_validate_name "$cws_name" "$cws_line_number"
     [[ ! ${cws_seen[$cws_name]+present} ]] ||
         cws_die ".secrets:$cws_line_number: duplicate variable $cws_name"
 
     cws_entry=${cws_line#*=}
-    cws_entry=${cws_entry#"${cws_entry%%[!$cws_padding]*}"}
-    cws_entry=${cws_entry%"${cws_entry##*[!$cws_padding]}"}
+    cws_entry=${cws_entry#"${cws_entry%%[!"$cws_padding"]*}"}
+    cws_entry=${cws_entry%"${cws_entry##*[!"$cws_padding"]}"}
     case /$cws_entry/ in
         *//*|*/./*|*/../*|*.gpg/)
             cws_die ".secrets:$cws_line_number: invalid password-store entry for $cws_name"
