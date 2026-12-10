@@ -53,3 +53,22 @@ Use `sm` with trusted project files, service images, and a trusted Docker daemon
 ## Tests
 
 From the secret-manager checkout, run `bats test/`. The suite uses stub `pass` and `docker` commands with dummy values, so it needs only Bash and Bats. See [plan.md](plan.md) for the implementation and verification details.
+
+### Manual Compose smoke test
+
+Use [the example project](examples/compose-smoke/) to check the full path from `pass` to a Docker container. Create a disposable entry at the unused path `secret-manager-smoke-test/value` and enter the literal dummy value `secret-manager-smoke-test` at the prompt.
+
+```sh
+pass insert secret-manager-smoke-test/value
+cd examples/compose-smoke
+../../sm --exit-code-from smoke
+```
+
+The container compares the injected value to the dummy value and prints only the result. `sm` returns the service’s exit status. [Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/)
+
+Clean up the example containers and network, then remove the disposable entry you created.
+
+```sh
+SMOKE_TEST_SECRET=secret-manager-smoke-test docker compose down
+pass rm secret-manager-smoke-test/value
+```

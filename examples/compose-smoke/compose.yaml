@@ -1,0 +1,16 @@
+name: secret-manager-smoke
+
+services:
+  smoke:
+    image: alpine:3.22
+    environment:
+      SMOKE_TEST_SECRET: "${SMOKE_TEST_SECRET:?Run this smoke test with sm}"
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        if [ "$$SMOKE_TEST_SECRET" != "secret-manager-smoke-test" ]; then
+          printf '%s\n' 'Smoke test failed: unexpected value' >&2
+          exit 1
+        fi
+        printf '%s\n' 'Smoke test passed'

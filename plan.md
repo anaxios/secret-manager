@@ -40,4 +40,4 @@ The required-value expression fails when the variable is unset or empty. Values 
 
 Run `bash -n sm` and `bats test/` from the checkout. The [Bats suite](test/sm.bats) uses dummy entries and stubs to check argument forwarding, working directory, password handling, inherited values, malformed mappings, missing dependencies, store lookup failures, and Docker exit status. It verifies that a lookup that emits output and then fails prevents Docker from starting and keeps the dummy value out of diagnostics under xtrace.
 
-The suite has passed under Bash 4.4.12 and 5.2.15, and a separate check verified that Bash 4.3 reports the version requirement. For a live Compose smoke test, use a disposable `pass` entry and have the service check for the expected value without printing it.
+The suite has passed under Bash 4.4.12 and 5.2.15, and a separate check verified that Bash 4.3 reports the version requirement. The [manual Compose smoke test](README.md#manual-compose-smoke-test) uses a disposable `pass` entry and checks the expected value inside the container without printing it.
