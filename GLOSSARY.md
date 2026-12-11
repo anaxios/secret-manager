@@ -22,9 +22,9 @@ The person responsible for operating the repo server and managing access to its 
 
 The person responsible for the contents of a password store, the choice of encryption recipients, and the publication of store updates.
 
-### Consumer
+### Secret consumer, consumer
 
-An identity representing a workload or host that needs secrets from a shared store. Enrollment gives the consumer repository access through its SSH key and decryption access to assigned entries through its GPG key.
+An identity representing a workload or host that needs secrets from a shared store. A consumer fetches store updates using a repository reader identity and decrypts entries addressed to its GPG key.
 
 ### Consumer name
 
@@ -74,7 +74,7 @@ The store-wide GPG identity controlled by the store admin. It is included in rec
 
 ### Ciphertext
 
-The encrypted form of an entry. A reader can retrieve ciphertext for the whole shared store, while the recipients of each encrypted entry determine who can decrypt it.
+The encrypted form of an entry. A repository reader can retrieve ciphertext for the whole shared store, while the recipients of each encrypted entry determine who can decrypt it.
 
 ### Plaintext
 
@@ -90,13 +90,13 @@ Replacing a credential at the system that accepts it, invalidating the old value
 
 ## Identity and access
 
-### Publisher
+### Repository writer
 
-An identity authorized to push store updates to a designated repository.
+An SSH identity authorized to push commits to a designated repository. The store admin uses this identity to publish store updates.
 
-### Reader
+### Repository reader
 
-An identity with fetch-only access to the encrypted store and its history in a designated repository.
+An SSH identity with fetch-only access to the encrypted store and its history in a designated repository.
 
 ### SSH identity
 
@@ -120,7 +120,7 @@ Permission for a specific SSH identity to perform a Git operation, such as fetch
 
 ### Forced command
 
-A server-side SSH restriction that binds a key to a specific command. It can limit a reader key to serving fetch requests for one repository.
+A server-side SSH restriction that binds a key to a specific command. It can limit a repository reader to fetching from one repository.
 
 ### Revocation
 
@@ -138,7 +138,7 @@ A local working copy of the store at a selected Git revision.
 
 ### Publish
 
-Make store updates available to readers by pushing their commits to the shared repository.
+Make store updates available to repository readers by pushing their commits to the shared repository.
 
 ### Fetch
 
@@ -162,11 +162,11 @@ A store record associating a consumer name with its verified SSH and GPG fingerp
 
 ### Enrollment
 
-Establish a consumer's access to a shared store. The store admin verifies the consumer's keys, records the association, and publishes the recipient policy and any re-encrypted entries before reader access is granted.
+Establish a consumer's access to a shared store. The store admin verifies the consumer's keys, records the association, and publishes the recipient policy and any re-encrypted entries before repository reader access is granted.
 
 ### Pending enrollment
 
-An enrollment whose keys have been verified but whose publication or reader access grant is still outstanding.
+An enrollment whose keys have been verified but whose publication or repository reader access grant is still outstanding.
 
 ## Compose integration
 
