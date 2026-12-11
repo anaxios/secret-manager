@@ -4,236 +4,184 @@
 
 ### Role
 
-Responsibility in the secret-manager workflow. The operational roles are repo server, store admin, and consumer.
+A set of responsibilities in the secret-sharing workflow. One person or system can fill more than one role.
 
 ### Host
 
-Machine or container where a role runs.
+A machine or runtime environment where a role operates. A host can support multiple roles, and a role can operate across multiple hosts.
 
 ### Repo server
 
-Role that serves the bare repository over SSH.
+The service that stores and distributes the shared repository. It serves encrypted entries without needing the keys to decrypt them.
 
 ### Repo operator
 
-Person who configures the repo server and grants Git access.
+The person responsible for operating the repo server and managing access to its repositories.
 
 ### Store admin
 
-Holds the master GPG private key, manages recipients, enrolls consumers, and publishes the encrypted store.
+The person responsible for the contents of a password store, the choice of encryption recipients, and the publication of store updates.
 
 ### Consumer
 
-Enrolled identity with its own SSH and GPG keys. It fetches the store and decrypts its assigned entries.
+An identity representing a workload or host that needs secrets from a shared store. Enrollment gives the consumer repository access through its SSH key and decryption access to assigned entries through its GPG key.
 
 ### Consumer name
 
-Identifier for an enrollment, such as `web-01`. It selects `hosts/<consumer-name>/` and is stored in the enrollment bundle’s `host` file.
+A label used to identify a consumer within a store and associate it with its enrollment record and assigned entries.
 
 ## Store and encryption
 
-### Password store, encrypted store
+### Secret
 
-The directory of GPG-encrypted entries that `pass` manages. The shared store tracks those entries in Git.
+A value that must be kept confidential, such as a password or API token.
 
-### Store entry, secret entry
+### Credential
 
-An encrypted `.gpg` file containing a secret and optionally notes. `sm` reads the first decrypted line as the secret value.
+A secret used to authenticate to a system or gain access to a resource.
+
+### Password store
+
+A collection of encrypted secret entries organized by name.
+
+### Shared store
+
+A password store whose encrypted entries and history are distributed through a shared repository.
+
+### Store entry
+
+A named record containing a secret value and any accompanying notes. The record is encrypted at rest.
 
 ### Entry name
 
-Path relative to the store root, without the `.gpg` suffix. For example, `hosts/web-01/check` identifies `hosts/web-01/check.gpg`.
-
-### `PASSWORD_STORE_DIR`
-
-Environment variable that selects the local password-store directory. The default is `~/.password-store`.
-
-### `SM_STATE_DIR`
-
-Local directory for `sm` state and SSH identities. The default is `~/.local/state/secret-manager`. It is kept outside the store admin's password store.
-
-### `SM_REPO_ROOT`
-
-Root directory for repositories and managed SSH authorization files in the separate repo-server setup. The default is `/srv/sm-stores`.
-
-### Master GPG key
-
-The store admin's GPG identity. It is a recipient at the store root and in each consumer directory.
-
-### GPG recipient
-
-Identity for which an entry is encrypted. A corresponding private key is needed to decrypt it.
-
-### `.gpg-id`
-
-File that lists the recipients for a `pass` directory. The store root contains the master fingerprint. A consumer directory contains the master fingerprint and the consumer's GPG fingerprint.
+A path within the store that identifies an entry.
 
 ### Consumer directory
 
-Directory assigned to one consumer, for example `hosts/web-01/`.
+A part of the store reserved for entries assigned to one consumer. Its recipient policy also allows the store admin to decrypt those entries.
 
-### Re-encryption
+### Recipient policy
 
-Encrypting an entry again for a changed recipient list. It updates current ciphertext and preserves the secret value.
+The set of GPG keys designated to receive entries in a store or directory. Changing the policy affects existing entries once they are re-encrypted.
+
+### GPG recipient
+
+A key designated during encryption so that the holder of the corresponding private key can decrypt the resulting ciphertext.
+
+### Master GPG key
+
+The store-wide GPG identity controlled by the store admin. It is included in recipient policies so the store admin can decrypt entries throughout the store.
 
 ### Ciphertext
 
-Encrypted form of a secret. Consumers can fetch shared ciphertext and Git history. GPG recipients determine which values each consumer can decrypt.
+The encrypted form of an entry. A reader can retrieve ciphertext for the whole shared store, while the recipients of each encrypted entry determine who can decrypt it.
 
 ### Plaintext
 
-Decrypted secret value. It is present in memory while `sm` loads it and in the environment used by Compose.
+The readable contents of an entry before encryption or after decryption, including its secret value and any notes.
+
+### Re-encryption
+
+Encrypting the same contents again, typically for a different set of recipients. Copies of the earlier ciphertext remain decryptable with the keys originally designated for them.
 
 ### Credential rotation
 
-Replacing the underlying credential and publishing the replacement. Rotation is needed after exposure because a consumer may retain old ciphertext or plaintext.
+Replacing a credential at the system that accepts it, invalidating the old value, and distributing the new value to the consumers that still need it.
 
 ## Identity and access
 
 ### Publisher
 
-Git access role used by the store admin to push updates. The separate repo-server setup uses the `sm-publisher` account.
+An identity authorized to push store updates to a designated repository.
 
 ### Reader
 
-Git access role used by consumers to fetch the store. Also called fetch-only or pull-only. The separate repo-server setup uses the `sm-reader` account.
+An identity with fetch-only access to the encrypted store and its history in a designated repository.
 
 ### SSH identity
 
-Key pair used to authenticate to the repo server. The publisher and each consumer have distinct identities. Managed identities use ECDSA P-384.
+A key pair that identifies a client to the repo server. The repo server uses the public key to look up which operations the client may perform.
 
 ### SSH host key
 
-Key that identifies the server to connecting SSH clients. Clients verify it against a trusted entry in `known_hosts`.
-
-### `known_hosts`
-
-Client-side list of trusted SSH server public keys. The store admin and consumers use it to verify the repo server.
+A key that identifies the repo server to an SSH client. The client verifies it against a trusted public key for that server.
 
 ### Fingerprint
 
-Digest used to verify a public key. Enrollment checks both the consumer's SSH fingerprint and full GPG fingerprint against values verified independently of its bundle.
+A digest that identifies a public key. During enrollment the store admin compares the fingerprints of the supplied keys with fingerprints obtained through an independently trusted channel.
 
-### Publisher public key, `publisher.pub`
+### Provisioning access
 
-Public half of the store admin's Git publishing identity. The repo operator uses it to authorize pushes in the separate workflow.
-
-### Public enrollment bundle
-
-Directory exported by `sm init consumer` containing `host`, the SSH public key `ssh.pub`, and the GPG public key `gpg.asc`.
-
-### Enrollment record, `.sm-enrollment`
-
-File tracked under the consumer directory that records the consumer's verified SSH and GPG fingerprints. The separate workflow checks the published record before authorizing a reader key.
+Administrative access to the repo server used to set up repositories and manage SSH access grants.
 
 ### SSH access grant
 
-Server-side authorization for a public key to use a designated Git repository. Publisher grants allow Git receive. Reader grants allow Git upload.
-
-### `authorized_keys`
-
-Server-side list of allowed SSH public keys and any restrictions attached to them. It controls which keys may log in and what those sessions may do.
+Permission for a specific SSH identity to perform a Git operation, such as fetching or pushing, on a designated repository.
 
 ### Forced command
 
-SSH restriction that runs a specified Git server command for a key. A publisher key runs `receive-pack`; a reader key runs `upload-pack`.
+A server-side SSH restriction that binds a key to a specific command. It can limit a reader key to serving fetch requests for one repository.
 
 ### Revocation
 
-Removing a consumer's SSH authorization and excluding its GPG key from future encryption. Credentials the consumer could access may also need rotation.
+Removing a consumer's repository access and excluding it from future encryption. The consumer may retain copies of ciphertext and plaintext it already obtained. Credential rotation invalidates the old credential values.
 
 ## Git and enrollment
 
 ### Bare repository
 
-Git repository without a working checkout. The repo server uses it to serve the shared store.
+A Git repository that stores commits and branches without a working copy of the files.
 
 ### Checkout
 
-Local working copy of the store, including the encrypted entry files.
+A local working copy of the store at a selected Git revision.
 
-### Publish, push
+### Publish
 
-Send local Git commits to the shared bare repository. The initialization and enrollment flow publishes to `main`.
+Make store updates available to readers by pushing their commits to the shared repository.
 
 ### Fetch
 
-Download Git data from the bare repository.
+Retrieve commits and other Git data from the shared repository. Fetching by itself leaves the working copy at its current revision.
 
-### Pull
+### Sync
 
-Fetch Git data and update the local checkout.
+Update a local store checkout with published changes.
 
-### Fast-forward pull
+### Fast-forward update
 
-Pull that updates the local branch only when the incoming history extends it directly.
+Move a branch to a descendant commit while preserving all commits already on that branch.
+
+### Public enrollment bundle
+
+A package containing a consumer name and the SSH and GPG public keys presented for that consumer.
+
+### Enrollment record
+
+A store record associating a consumer name with its verified SSH and GPG fingerprints.
 
 ### Enrollment
 
-Verify the consumer's public bundle and fingerprints, set its directory's GPG recipients, re-encrypt existing entries, and publish the result. In the separate workflow, the repo operator grants reader access afterward.
+Establish a consumer's access to a shared store. The store admin verifies the consumer's keys, records the association, and publishes the recipient policy and any re-encrypted entries before reader access is granted.
 
 ### Pending enrollment
 
-Enrollment commit kept locally when publication fails so the store admin can retry with the same verified keys.
-
-### Repo initialization
-
-Set up the bare repository and its publisher and reader accounts on the repo server. The separate workflow uses `sm init repo REPO`.
-
-### Store admin initialization
-
-Prepare the local store, master recipient, and publisher identity. In the separate workflow, `sm init admin --prepare` exports the public key before access is granted. Rerunning without `--prepare` publishes the initial commit.
-
-### Consumer initialization
-
-Generate or reuse the consumer's own SSH and GPG identities and export its public bundle with `sm init consumer CONSUMER BUNDLE_DIR`.
-
-### `sm enroll CONSUMER`
-
-Command the store admin uses to publish an enrollment.
-
-### `sm repo add-key`
-
-Repo-side command in the separate workflow that grants publisher or reader SSH access from a public key file.
-
-### `sm sync`
-
-Planned consumer command to fetch updates into its local store.
-
-### `sm revoke CONSUMER`
-
-Planned command to revoke a consumer's access.
+An enrollment whose keys have been verified but whose publication or reader access grant is still outstanding.
 
 ## Compose integration
 
-### `sm`
-
-The secret-manager command. With no matching subcommand, it loads project secrets and runs `docker compose up`.
-
 ### Compose project
 
-Workload defined by a Compose file and its services. Run `sm` from the project directory so Compose discovers the project and `sm` finds `.secrets`.
+A workload whose services and their configuration are defined together in Docker Compose.
 
-### `.secrets` mapping
+### Secret mapping
 
-Project file containing `NAME=ENTRY` lines that map environment variable names to password-store entry names. The file holds entry names.
+An association between an environment variable name and a store entry name. It identifies which secret value supplies that variable at runtime.
 
 ### Environment injection
 
-Supplying decrypted values as environment variables to the Compose process. A service's Compose configuration determines which values its container receives.
+Passing resolved secret values to Compose as environment variables. The project configuration determines which values reach each service.
 
 ### Compose secret
 
-A Compose mechanism that can expose a secret to a service as a file under `/run/secrets/` when the service supports reading one.
-
-### Reserved variable name
-
-Name that `sm` rejects as a mapping target because it controls the shell, loader, Docker, Compose, or the wrapper itself. Examples include `PATH`, `DOCKER_HOST`, and names beginning with `cws_`.
-
-### Compose argument forwarding
-
-Passing workload arguments such as flags and service names to `docker compose up`. A leading `--` lets a service name match an `sm` subcommand name.
-
-### Manual multi-host lab
-
-Four Compose containers for testing the three operational roles. `repo` runs the repo server, `admin` runs the store admin, and the other two containers run independent consumers.
+A secret that a Compose project makes available to an authorized service as a file.
