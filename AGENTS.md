@@ -13,9 +13,9 @@ In agent workspaces that provide `.ssh/codex_project`, use that identity for `or
 ## Change checks
 
 - [ ] Use uppercase names with the lowercase `.md` extension for Markdown files.
-
 - [ ] Add or update corresponding Bats tests in `test/` for every feature, fix, or other change to `sm`. Test the expected behavior and relevant failure paths. Use dummy credentials and stub `pass` and `docker` so the suite runs independently of local secrets and Docker.
 - [ ] Keep `sm` compatible with the Bash minimum documented in `README.md` and enforced by the script. Check compatibility at that minimum when introducing Bash features.
+- [ ] Use [GLOSSARY.md](GLOSSARY.md) for domain terms in docs and examples. Use **repo server**, **store admin**, and **consumer** for operational roles. Use **host** for the machine or container, **consumer name** for the enrollment identifier, and **publisher** or **reader** for Git access. Define new domain terms in the glossary. Use category headings and term headings with a definition under each term. Keep the glossary to categories, terms, and definitions.
 - [ ] Update `README.md`, `PLAN.md`, and `SECURITY.md` as applicable when a change affects documented usage, implementation, or security behavior.
 - [ ] Assess every change against the [public interface and SemVer policy](README.md#versioning). For a release, choose the highest version bump required by the included changes, document deprecations or breaking changes, and use a new version and tag. Leave published versions and tags intact.
 - [ ] Run `shellcheck sm` and `bats test/` from the repository root. Both must pass before a change is complete.

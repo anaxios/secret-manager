@@ -41,33 +41,37 @@ With no arguments, `sm` runs `docker compose up` in the foreground. Arguments su
 
 Use `sm -- init` or `sm -- enroll` to start a Compose service with a name that also matches an `sm` subcommand. The leading `--` sends the remaining arguments to Compose.
 
-## Initialize a shared store and enroll a host
+<a id="initialize-a-shared-store-and-enroll-a-host"></a>
 
-The enrollment commands use GnuPG 2.2+, Git 2.28+, OpenSSH, GNU coreutils, and `flock`. Use a dedicated server account with Bash, Git, GNU coreutils, `flock`, and standard OpenSSH `~/.ssh/authorized_keys` handling. It must accept the admin's SSH identity on port 22, and Git must be on the account's default PATH. Configure the admin identity in your SSH configuration or agent. On the admin machine, configure Git's commit author and use an empty `PASSWORD_STORE_DIR`. Set `SM_STATE_DIR` to override `~/.local/state/secret-manager`. Use an absolute path outside the store, with mode `0700` if the directory already exists. The path can contain spaces. OpenSSH configuration syntax prevents the use of double quotes, backslashes, dollar signs, percent signs, and line breaks in this path. Use a separate state directory and GPG keyring on each machine.
+## Initialize a shared store and enroll a consumer
 
-1. Verify the server host key independently and save its OpenSSH known-hosts entry in a local file. Initialize the admin store and provision the bare repository.
+The repo server serves the bare repository, the store admin publishes the encrypted store, and each consumer fetches and decrypts its assigned entries. See the [glossary](GLOSSARY.md#roles) for role and access terms.
+
+The enrollment commands use GnuPG 2.2+, Git 2.28+, OpenSSH, GNU coreutils, and `flock`. Use a dedicated server account with Bash, Git, GNU coreutils, `flock`, and standard OpenSSH `~/.ssh/authorized_keys` handling. It must accept the store admin's provisioning SSH identity on port 22, and Git must be on the account's default PATH. Configure the provisioning identity in your SSH configuration or agent. On the host running the store admin role, configure Git's commit author and use an empty `PASSWORD_STORE_DIR`. Set `SM_STATE_DIR` to override `~/.local/state/secret-manager`. Use an absolute path outside the store, with mode `0700` if the directory already exists. The path can contain spaces. OpenSSH configuration syntax prevents the use of double quotes, backslashes, dollar signs, percent signs, and line breaks in this path. Use a separate state directory and GPG keyring on each machine.
+
+1. Verify the server host key independently and save its OpenSSH known-hosts entry in a local file. Run initialization as the store admin and provision the bare repository.
 
    ```sh
    sm init admin sm-admin@git.example.org production ./verified-known-hosts
    ```
 
-   To use an existing master key, append its full uppercase fingerprint. The secret key must already be in the admin GPG keyring. Keep a private backup of the master key and the admin's `SM_STATE_DIR` so the same identity and store configuration can be restored.
+   To use an existing master key, append its full uppercase fingerprint. The secret key must already be in the store admin's GPG keyring. Keep a private backup of the master key and the store admin's `SM_STATE_DIR` so the same identity and store configuration can be restored.
 
-2. On the consumer, generate its identities and export a public bundle to a new directory.
+2. From the consumer, generate its identities and export a public bundle. Use a consumer name such as `web-01` to identify the enrollment.
 
    ```sh
    sm init consumer web-01 ./web-01-bundle
    ```
 
-   Send the bundle directory to the admin. Verify the independently displayed SSH and GPG fingerprints over a trusted channel.
+   Send the bundle directory to the store admin. Verify the independently displayed SSH and GPG fingerprints over a trusted channel.
 
-3. On the admin machine, enroll using the two independently verified fingerprints.
+3. As the store admin, enroll using the two independently verified fingerprints.
 
    ```sh
    sm enroll web-01 ./web-01-bundle "$verified_ssh_fingerprint" "$verified_gpg_fingerprint"
    ```
 
-   Enrollment publishes the host's recipient settings and re-encrypted entries before granting read-only SSH access. If publication or access provisioning fails, repeat the same command with the same bundle and fingerprints. Leave the store on a clean `main` until the retry succeeds.
+   Enrollment publishes the consumer's recipient settings and re-encrypted entries before granting reader access. If publication or access provisioning fails, repeat the same command with the same bundle and fingerprints. Leave the store on a clean `main` until the retry succeeds.
 
 The bare repository is at `sm-stores/production.git` relative to the server account's home. The generated publisher and consumer SSH keys use ECDSA P-384. The consumer's checkout and ongoing publishing, sync, and revocation have separate roadmap milestones. See [the implementation plan](PLAN.md#roadmap-for-multi-host-secret-sharing).
 
