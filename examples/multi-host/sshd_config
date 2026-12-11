@@ -1,0 +1,9 @@
+Port 22
+HostKey /host-key/ssh_host_ecdsa_key
+AuthorizedKeysFile .ssh/authorized_keys /admin-key/admin.pub
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin no
+AllowUsers git
