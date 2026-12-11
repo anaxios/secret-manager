@@ -24,7 +24,7 @@ The **manual multi-host lab** uses four containers to exercise these three roles
 | **Store entry**, **secret entry** | An encrypted `.gpg` file containing a secret and optionally notes. `sm` reads the first decrypted line as the secret value. |
 | **Entry name** | Path relative to the store root, without the `.gpg` suffix. For example, `hosts/web-01/check` identifies `hosts/web-01/check.gpg`. |
 | **`PASSWORD_STORE_DIR`** | Environment variable that selects the local password-store directory. The default is `~/.password-store`. |
-| **`SM_STATE_DIR`** | Local directory for `sm` state and SSH identities. The default is `~/.local/state/secret-manager`. It is kept outside the admin password store. |
+| **`SM_STATE_DIR`** | Local directory for `sm` state and SSH identities. The default is `~/.local/state/secret-manager`. It is kept outside the store admin's password store. |
 | **`SM_REPO_ROOT`** | Root directory for repositories and managed SSH authorization files in the separate repo-server setup. The default is `/srv/sm-stores`. |
 | **Master GPG key** | The store admin's GPG identity. It is a recipient at the store root and in each consumer directory. |
 | **GPG recipient** | Identity for which an entry is encrypted. A corresponding private key is needed to decrypt it. |
@@ -47,7 +47,7 @@ The **manual multi-host lab** uses four containers to exercise these three roles
 | **SSH host key** | Key that identifies the server to connecting SSH clients. Clients verify it against a trusted entry in `known_hosts`. |
 | **`known_hosts`** | Client-side list of trusted SSH server public keys. The store admin and consumers use it to verify the repo server. |
 | **Fingerprint** | Digest used to verify a public key. Enrollment checks both the consumer's SSH fingerprint and full GPG fingerprint against values verified independently of its bundle. |
-| **Publisher public key**, **`publisher.pub`** | Public half of the store admin's Git publishing identity. The repo operator uses it to authorize pushes in the separate repo-host workflow. |
+| **Publisher public key**, **`publisher.pub`** | Public half of the store admin's Git publishing identity. The repo operator uses it to authorize pushes in the separate workflow. |
 | **Public enrollment bundle** | Directory exported by `sm init consumer` containing `host`, the SSH public key `ssh.pub`, and the GPG public key `gpg.asc`. |
 | **Enrollment record**, **`.sm-enrollment`** | File tracked under the consumer directory that records the consumer's verified SSH and GPG fingerprints. The separate workflow checks the published record before authorizing a reader key. |
 | **SSH access grant** | Server-side authorization for a public key to use a designated Git repository. Publisher grants allow Git receive. Reader grants allow Git upload. |
