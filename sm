@@ -29,84 +29,95 @@ cws_validate_name() {
     esac
 }
 
-[[ -f .secrets && -r .secrets ]] || cws_die 'expected a readable .secrets file in the working directory'
-exec {cws_mapping_fd}< .secrets || cws_die 'could not open .secrets'
-cws_mappings=
-if IFS= read -r -d '' -u "$cws_mapping_fd" cws_mappings; then
-    cws_die '.secrets contains a NUL byte'
-fi
-exec {cws_mapping_fd}<&-
-
-declare -a cws_names=() cws_entries=() cws_lines=() cws_values=()
-declare -A cws_seen=()
-cws_line_number=0
-cws_padding=$' \t'
-while [[ -n $cws_mappings ]]; do
-    cws_line=${cws_mappings%%$'\n'*}
-    cws_mappings=${cws_mappings#"$cws_line"}
-    cws_mappings=${cws_mappings#$'\n'}
-    cws_line_number=$((cws_line_number + 1))
-    cws_line=${cws_line%$'\r'}
-    cws_line=${cws_line#"${cws_line%%[!"$cws_padding"]*}"}
-    [[ -z $cws_line || $cws_line == \#* ]] && continue
-    [[ $cws_line == *=* ]] || cws_die ".secrets:$cws_line_number: expected NAME=ENTRY"
-
-    cws_name=${cws_line%%=*}
-    cws_name=${cws_name%"${cws_name##*[!"$cws_padding"]}"}
-    cws_validate_name "$cws_name" "$cws_line_number"
-    [[ ! ${cws_seen[$cws_name]+present} ]] ||
-        cws_die ".secrets:$cws_line_number: duplicate variable $cws_name"
-
-    cws_entry=${cws_line#*=}
-    cws_entry=${cws_entry#"${cws_entry%%[!"$cws_padding"]*}"}
-    cws_entry=${cws_entry%"${cws_entry##*[!"$cws_padding"]}"}
-    case /$cws_entry/ in
-        *//*|*/./*|*/../*|*.gpg/)
-            cws_die ".secrets:$cws_line_number: invalid password-store entry for $cws_name"
-            ;;
-    esac
-
-    cws_seen[$cws_name]=1
-    cws_names+=("$cws_name")
-    cws_entries+=("$cws_entry")
-    cws_lines+=("$cws_line_number")
-done
-(( ${#cws_names[@]} )) || cws_die '.secrets contains no mappings'
-
-cws_pass=$(type -P pass) || cws_die 'pass was not found on PATH'
-cws_docker=$(type -P docker) || cws_die 'docker was not found on PATH'
-cws_store=${PASSWORD_STORE_DIR:-$HOME/.password-store}
-
-# An inherited variable with this name must not export decrypted output to the next lookup.
-declare +x cws_output
-for cws_index in "${!cws_names[@]}"; do
-    cws_entry=${cws_entries[cws_index]}
-    cws_context=".secrets:${cws_lines[cws_index]}: ${cws_names[cws_index]}"
-    [[ -f $cws_store/$cws_entry.gpg ]] || cws_die "$cws_context: password-store entry is missing"
-
-    # A NUL-delimited read preserves literal output and lets us reject binary data.
-    exec {cws_pass_fd}< <("$cws_pass" show -- "$cws_entry" 2>/dev/null) ||
-        cws_die "$cws_context: could not open pass output"
-    cws_pass_pid=$!
-    cws_output=
-    # A caller's shell timeout must not interrupt a slow decryption.
-    if TMOUT=0 IFS= read -r -d '' -u "$cws_pass_fd" cws_output; then
-        exec {cws_pass_fd}<&-
-        wait "$cws_pass_pid" || :
-        cws_die "$cws_context: password-store output contains a NUL byte"
+cws_compose_up() {
+    [[ -f .secrets && -r .secrets ]] || cws_die 'expected a readable .secrets file in the working directory'
+    exec {cws_mapping_fd}< .secrets || cws_die 'could not open .secrets'
+    cws_mappings=
+    if IFS= read -r -d '' -u "$cws_mapping_fd" cws_mappings; then
+        cws_die '.secrets contains a NUL byte'
     fi
-    exec {cws_pass_fd}<&-
-    wait "$cws_pass_pid" || cws_die "$cws_context: pass show failed"
+    exec {cws_mapping_fd}<&-
 
-    cws_output=${cws_output%%$'\n'*}
-    [[ -n $cws_output ]] || cws_die "$cws_context: password is empty"
-    cws_values+=("$cws_output")
-done
-unset cws_output
+    declare -a cws_names=() cws_entries=() cws_lines=() cws_values=()
+    declare -A cws_seen=()
+    cws_line_number=0
+    cws_padding=$' \t'
+    while [[ -n $cws_mappings ]]; do
+        cws_line=${cws_mappings%%$'\n'*}
+        cws_mappings=${cws_mappings#"$cws_line"}
+        cws_mappings=${cws_mappings#$'\n'}
+        cws_line_number=$((cws_line_number + 1))
+        cws_line=${cws_line%$'\r'}
+        cws_line=${cws_line#"${cws_line%%[!"$cws_padding"]*}"}
+        [[ -z $cws_line || $cws_line == \#* ]] && continue
+        [[ $cws_line == *=* ]] || cws_die ".secrets:$cws_line_number: expected NAME=ENTRY"
 
-for cws_index in "${!cws_names[@]}"; do
-    builtin export "${cws_names[cws_index]}=${cws_values[cws_index]}" 2>/dev/null ||
-        cws_die ".secrets:${cws_lines[cws_index]}: could not export ${cws_names[cws_index]}"
-done
+        cws_name=${cws_line%%=*}
+        cws_name=${cws_name%"${cws_name##*[!"$cws_padding"]}"}
+        cws_validate_name "$cws_name" "$cws_line_number"
+        [[ ! ${cws_seen[$cws_name]+present} ]] ||
+            cws_die ".secrets:$cws_line_number: duplicate variable $cws_name"
 
-exec "$cws_docker" compose up "$@"
+        cws_entry=${cws_line#*=}
+        cws_entry=${cws_entry#"${cws_entry%%[!"$cws_padding"]*}"}
+        cws_entry=${cws_entry%"${cws_entry##*[!"$cws_padding"]}"}
+        case /$cws_entry/ in
+            *//*|*/./*|*/../*|*.gpg/)
+                cws_die ".secrets:$cws_line_number: invalid password-store entry for $cws_name"
+                ;;
+        esac
+
+        cws_seen[$cws_name]=1
+        cws_names+=("$cws_name")
+        cws_entries+=("$cws_entry")
+        cws_lines+=("$cws_line_number")
+    done
+    (( ${#cws_names[@]} )) || cws_die '.secrets contains no mappings'
+
+    cws_pass=$(type -P pass) || cws_die 'pass was not found on PATH'
+    cws_docker=$(type -P docker) || cws_die 'docker was not found on PATH'
+    cws_store=${PASSWORD_STORE_DIR:-$HOME/.password-store}
+
+    # An inherited variable with this name must not export decrypted output to the next lookup.
+    declare -g +x cws_output
+    for cws_index in "${!cws_names[@]}"; do
+        cws_entry=${cws_entries[cws_index]}
+        cws_context=".secrets:${cws_lines[cws_index]}: ${cws_names[cws_index]}"
+        [[ -f $cws_store/$cws_entry.gpg ]] || cws_die "$cws_context: password-store entry is missing"
+
+        # A NUL-delimited read preserves literal output and lets us reject binary data.
+        exec {cws_pass_fd}< <("$cws_pass" show -- "$cws_entry" 2>/dev/null) ||
+            cws_die "$cws_context: could not open pass output"
+        cws_pass_pid=$!
+        cws_output=
+        # A caller's shell timeout must not interrupt a slow decryption.
+        if TMOUT=0 IFS= read -r -d '' -u "$cws_pass_fd" cws_output; then
+            exec {cws_pass_fd}<&-
+            wait "$cws_pass_pid" || :
+            cws_die "$cws_context: password-store output contains a NUL byte"
+        fi
+        exec {cws_pass_fd}<&-
+        wait "$cws_pass_pid" || cws_die "$cws_context: pass show failed"
+
+        cws_output=${cws_output%%$'\n'*}
+        [[ -n $cws_output ]] || cws_die "$cws_context: password is empty"
+        cws_values+=("$cws_output")
+    done
+    unset cws_output
+
+    for cws_index in "${!cws_names[@]}"; do
+        builtin export "${cws_names[cws_index]}=${cws_values[cws_index]}" 2>/dev/null ||
+            cws_die ".secrets:${cws_lines[cws_index]}: could not export ${cws_names[cws_index]}"
+    done
+
+    exec "$cws_docker" compose up "$@"
+}
+
+cws_dispatch() {
+    case ${1-} in
+        # Add named subcommand handlers before the default Compose invocation.
+        *) cws_compose_up "$@" ;;
+    esac
+}
+
+cws_dispatch "$@"
