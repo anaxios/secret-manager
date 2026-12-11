@@ -39,6 +39,38 @@
 
 With no arguments, `sm` runs `docker compose up` in the foreground. Arguments such as `-d --build minecraft` are passed to `up`. If you put `sm` on your `PATH`, use `type -a sm` to check which executable your shell resolves. Screen Message and InterNetNews also use this command name. [Screen Message package](https://packages.debian.org/trixie/sm) · [InterNetNews sm manual](https://manpages.debian.org/trixie/inn2/sm.8.en.html)
 
+Use `sm -- init` or `sm -- enroll` to start a Compose service with a name that also matches an `sm` subcommand. The leading `--` sends the remaining arguments to Compose.
+
+## Initialize a shared store and enroll a host
+
+The enrollment commands use GnuPG 2.2+, Git 2.28+, OpenSSH, GNU coreutils, and `flock`. Use a dedicated server account with Bash, Git, GNU coreutils, `flock`, and standard OpenSSH `~/.ssh/authorized_keys` handling. It must accept the admin's SSH identity on port 22, and Git must be on the account's default PATH. Configure the admin identity in your SSH configuration or agent. On the admin machine, configure Git's commit author and use an empty `PASSWORD_STORE_DIR`. Set `SM_STATE_DIR` to override `~/.local/state/secret-manager`. Use an absolute path outside the store, with mode `0700` if the directory already exists. The path can contain spaces. OpenSSH configuration syntax prevents the use of double quotes, backslashes, dollar signs, percent signs, and line breaks in this path. Use a separate state directory and GPG keyring on each machine.
+
+1. Verify the server host key independently and save its OpenSSH known-hosts entry in a local file. Initialize the admin store and provision the bare repository.
+
+   ```sh
+   sm init admin sm-admin@git.example.org production ./verified-known-hosts
+   ```
+
+   To use an existing master key, append its full uppercase fingerprint. The secret key must already be in the admin GPG keyring. Keep a private backup of the master key and the admin's `SM_STATE_DIR` so the same identity and store configuration can be restored.
+
+2. On the consumer, generate its identities and export a public bundle to a new directory.
+
+   ```sh
+   sm init consumer web-01 ./web-01-bundle
+   ```
+
+   Send the bundle directory to the admin. Verify the independently displayed SSH and GPG fingerprints over a trusted channel.
+
+3. On the admin machine, enroll using the two independently verified fingerprints.
+
+   ```sh
+   sm enroll web-01 ./web-01-bundle "$verified_ssh_fingerprint" "$verified_gpg_fingerprint"
+   ```
+
+   Enrollment publishes the host's recipient settings and re-encrypted entries before granting read-only SSH access. If publication or access provisioning fails, repeat the same command with the same bundle and fingerprints. Leave the store on a clean `main` until the retry succeeds.
+
+The bare repository is at `sm-stores/production.git` relative to the server account's home. The consumer's checkout and ongoing publishing, sync, and revocation have separate roadmap milestones. See [the implementation plan](plan.md#roadmap-for-multi-host-secret-sharing).
+
 ## Mapping rules
 
 - Use one `NAME=ENTRY` mapping per line. Names must be unique shell identifiers. Shell, loader, Docker, Compose, and wrapper control names such as `UID`, `EUID`, `PATH`, `LD_PRELOAD`, `DOCKER_HOST`, `COMPOSE_FILE`, and `cws_*` are reserved.
@@ -50,7 +82,7 @@ With no arguments, `sm` runs `docker compose up` in the foreground. Arguments su
 
 secret-manager follows [Semantic Versioning 2.0.0](https://semver.org/). The first beta is `1.0.0-beta.1`, a pre-release of the planned `1.0.0` stable release.
 
-The public interface includes the `sm` command name, its working-directory and argument-forwarding behavior, the documented `.secrets` format and reserved names, password-store selection and value handling, supported runtime requirements, and exit behavior. The wording of diagnostics and the script’s internal identifiers may change independently of this interface.
+The public interface includes the `sm` command name, its working-directory and argument-forwarding behavior, the documented `.secrets` format and reserved names, password-store selection and value handling, supported runtime requirements, and exit behavior. The wording of diagnostics and the script’s internal identifiers may change independently of this interface. The first argument now reserves `init`, `enroll`, and `--` for dispatch. Projects passing these tokens directly must use the leading `--` escape, so a stable release adopting this change would require a major bump.
 
 - **Major** releases change the public interface incompatibly. Raising the minimum supported Bash version or rejecting a previously supported mapping for an otherwise compatible project requires a major release. Reset the minor and patch numbers to zero.
 - **Minor** releases add backward-compatible functionality or deprecate part of the public interface. Document deprecations and reset the patch number to zero.
@@ -64,7 +96,7 @@ Use `sm` with trusted project files, service images, and a trusted Docker daemon
 
 ## Tests
 
-From the secret-manager checkout, run `bats test/`. The suite uses stub `pass` and `docker` commands with dummy values, so it needs only Bash and Bats. See [plan.md](plan.md) for the implementation and verification details.
+From the secret-manager checkout, run `shellcheck sm` and `bats test/`. The suite uses Bash, Bats, Git, and the file utilities used by enrollment. It uses dummy values and stubs for `pass`, Docker, GnuPG, and SSH. See [plan.md](plan.md) for the implementation and verification details.
 
 ### Manual Compose smoke test
 
