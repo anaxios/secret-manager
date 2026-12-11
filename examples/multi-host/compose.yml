@@ -1,0 +1,17 @@
+x-host: &host
+  image: sm-multi-host:local
+  pull_policy: never
+  volumes:
+    - ../../sm:/usr/local/bin/sm:ro
+
+services:
+  repo:
+    <<: *host
+    build: .
+    pull_policy: build
+  admin:
+    <<: *host
+  consumer-one:
+    <<: *host
+  consumer-two:
+    <<: *host
