@@ -1,5 +1,19 @@
 # secret-manager implementation plan
 
+## Go CLI and dependencies
+
+Build the proposed CLI in Go and distribute `sm` as a standalone executable for each supported OS and architecture. Users can run it without installing the Go toolchain or a separate Go runtime.
+
+- Use `pass` for encrypted store entries and recipient configuration. Use GnuPG for key setup, fingerprint checks, and other key operations needed by enrollment.
+- Use Git for publishing and syncing the shared store, with SSH for repository access and provisioning.
+- Use Docker Compose on the host that runs the workload. Keep the setup and daily workflow behind `sm` commands.
+
+Keep encryption, key handling, and Git transport in these tools. In Go, model the steps that cross system boundaries explicitly so enrollment, publication, and revocation can be tested and retried after a partial failure.
+
+Add `sm doctor` as a preflight check. Report missing tools and configuration for the intended workflow. Check Git and SSH for shared-store workflows and Docker Compose on workload hosts. Distinguish prerequisites the operator must supply from state that setup will create. Keep secret values and private key material out of the output.
+
+## Existing implementation
+
 `sm` is the secret-manager Bash wrapper that loads `pass` entries into Docker Compose. It requires GNU Bash 4.4 or later. Bash 4.4 supports waiting on the most recent process substitution via its PID, which lets the wrapper detect a failed `pass` lookup even if it wrote output. The script uses `#!/usr/bin/env bash` and checks `BASH_VERSINFO` early so an older Bash on `PATH` produces a clear error. The wrapper uses Bash builtins and calls `pass` and Docker Compose v2. [Bash 4.4 release changes](https://gitea.psi.ch/pmodules/bash/src/commit/0c302634b8813f739b25fdb32501e8c085c12564/CHANGES-4.4)
 
 Run `sm` from the Docker Compose project directory for `docker compose up`. Run `sm -d --build minecraft` to pass flags and service names to `up`. Keep the working directory so Compose discovers the project as usual.
