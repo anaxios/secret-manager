@@ -4,6 +4,14 @@ Secret-manager supplies secrets to Docker Compose services at startup. Your proj
 
 The commands below describe the proposed CLI. Start with a local store for one host, or set up a shared store when consumers need to receive updates from a store admin.
 
+## Check your setup
+
+Run `sm doctor` on the host where you plan to set up a store or run a workload. It checks for `pass` and GnuPG where secrets are stored or decrypted, Git and SSH for shared-store access, and Docker Compose where workloads run. It reports missing tools and configuration that needs attention for the workflow you plan to use.
+
+```sh
+sm doctor
+```
+
 ## Start a project with a local store
 
 Have `sm` available on the host where you run Docker Compose. From the Compose project directory, initialize a store, save a secret, and map it to the environment variable your service expects.
