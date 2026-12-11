@@ -138,6 +138,15 @@ assert_rejected() {
     [ ! -e pass-calls ]
 }
 
+@test "rejects UID and EUID before decrypting any entry" {
+    for name in UID EUID; do
+        printf 'RCON_PASSWORD=minecraft/rcon\n%s=minecraft/rcon\n' "$name" > .secrets
+        run "$sm"
+        assert_rejected ".secrets:2: reserved variable name $name"
+        [ ! -e pass-calls ]
+    done
+}
+
 @test "rejects empty, absolute, traversing, and malformed entry paths" {
     for entry in '' /absolute a/../b a/./b a//b trailing/ minecraft/rcon.gpg; do
         printf 'RCON_PASSWORD=%s\n' "$entry" > .secrets

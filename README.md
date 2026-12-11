@@ -41,7 +41,7 @@ With no arguments, `sm` runs `docker compose up` in the foreground. Arguments su
 
 ## Mapping rules
 
-- Use one `NAME=ENTRY` mapping per line. Names must be unique shell identifiers. Shell, loader, Docker, Compose, and wrapper control names such as `PATH`, `LD_PRELOAD`, `DOCKER_HOST`, `COMPOSE_FILE`, and `cws_*` are reserved.
+- Use one `NAME=ENTRY` mapping per line. Names must be unique shell identifiers. Shell, loader, Docker, Compose, and wrapper control names such as `UID`, `EUID`, `PATH`, `LD_PRELOAD`, `DOCKER_HOST`, `COMPOSE_FILE`, and `cws_*` are reserved.
 - Use relative `pass` entry names without the `.gpg` suffix. The store is `$PASSWORD_STORE_DIR` when set to a nonempty value, or `$HOME/.password-store` otherwise.
 - Blank lines and whole-line comments beginning with `#` are allowed. Spaces and tabs around each field are trimmed. Entry names are literal, so quotes and inline `#` characters are part of the name.
 - `sm` uses the first line of each decrypted entry and preserves its spaces and shell characters. An empty first line or NUL bytes anywhere in the output cause the lookup to fail. Mapped values override inherited values of the same name for Compose, and the calling shell keeps its original environment.
