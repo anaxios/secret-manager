@@ -19,7 +19,7 @@ In agent workspaces that provide `.ssh/codex_project`, use that identity for `or
 - [ ] Commit only the files intended for the change. After the [checks](#checks) pass, push the topic branch to `origin` and open a pull request targeting `master`. Include a summary and the checks you ran.
 - [ ] Leave the protected branch to GitHub's pull request merge process. Follow the repository's required checks and reviews.
 
-## Change checks
+## Change checklist
 
 - [ ] Use uppercase names with the lowercase `.md` extension for Markdown files.
 - [ ] Add or update corresponding Bats tests in `test/` for every feature, fix, or other change to `sm`. Test the expected behavior and relevant failure paths. Use dummy credentials and stub `pass` and `docker` so the suite runs independently of local secrets and Docker.
