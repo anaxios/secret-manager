@@ -20,6 +20,8 @@ services:
         apt-get update
         apt-get install -y --no-install-recommends bash git openssh-server passwd util-linux
         exec sleep infinity
+    volumes:
+      - ../../sm:/usr/local/bin/sm:ro
   admin:
     <<: *client
   consumer-one:
