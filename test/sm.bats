@@ -87,6 +87,19 @@ assert_rejected() {
     [ "${call[4]}" = up ]
 }
 
+@test "keeps a command-like service name as an argument to compose up" {
+    printf 'RCON_PASSWORD=minecraft/rcon\n' > .secrets
+
+    run "$sm" down
+
+    [ "$status" -eq 0 ]
+    mapfile -d '' -t call < docker-call
+    [ "${#call[@]}" -eq 6 ]
+    [ "${call[3]}" = compose ]
+    [ "${call[4]}" = up ]
+    [ "${call[5]}" = down ]
+}
+
 @test "uses the default password store when PASSWORD_STORE_DIR is unset" {
     export HOME="$BATS_TEST_TMPDIR/home"
     mkdir -p "$HOME/.password-store/minecraft"
