@@ -69,7 +69,7 @@ The enrollment commands use GnuPG 2.2+, Git 2.28+, OpenSSH, GNU coreutils, and `
 
    Enrollment publishes the host's recipient settings and re-encrypted entries before granting read-only SSH access. If publication or access provisioning fails, repeat the same command with the same bundle and fingerprints. Leave the store on a clean `main` until the retry succeeds.
 
-The bare repository is at `sm-stores/production.git` relative to the server account's home. The generated publisher and consumer SSH keys use ECDSA P-384. The consumer's checkout and ongoing publishing, sync, and revocation have separate roadmap milestones. See [the implementation plan](plan.md#roadmap-for-multi-host-secret-sharing).
+The bare repository is at `sm-stores/production.git` relative to the server account's home. The generated publisher and consumer SSH keys use ECDSA P-384. The consumer's checkout and ongoing publishing, sync, and revocation have separate roadmap milestones. See [the implementation plan](PLAN.md#roadmap-for-multi-host-secret-sharing).
 
 ## Mapping rules
 
@@ -92,11 +92,11 @@ Use `MAJOR.MINOR.PATCH` without leading zeros. Git tags prefix the version with 
 
 ## Security
 
-Use `sm` with trusted project files, service images, and a trusted Docker daemon. The wrapper passes decrypted values in the Compose process environment. When a service receives a value through `environment`, anyone with sufficient Docker API access can inspect it in the container configuration, and the application can expose it in logs. For images that read secrets from files, see [the security notes](security.md) for the Compose secrets option and its remaining exposure.
+Use `sm` with trusted project files, service images, and a trusted Docker daemon. The wrapper passes decrypted values in the Compose process environment. When a service receives a value through `environment`, anyone with sufficient Docker API access can inspect it in the container configuration, and the application can expose it in logs. For images that read secrets from files, see [the security notes](SECURITY.md) for the Compose secrets option and its remaining exposure.
 
 ## Tests
 
-From the secret-manager checkout, run `shellcheck sm` and `bats test/`. The suite uses Bash, Bats, Git, and the file utilities used by enrollment. It uses dummy values and stubs for `pass`, Docker, GnuPG, and SSH. See [plan.md](plan.md) for the implementation and verification details.
+From the secret-manager checkout, run `shellcheck sm` and `bats test/`. The suite uses Bash, Bats, Git, and the file utilities used by enrollment. It uses dummy values and stubs for `pass`, Docker, GnuPG, and SSH. See [PLAN.md](PLAN.md) for the implementation and verification details.
 
 ### Manual Compose smoke test
 

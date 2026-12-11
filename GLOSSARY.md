@@ -1,6 +1,6 @@
 # Glossary
 
-Terms used in secret-manager's [usage guide](README.md), [implementation plan](plan.md), and [security notes](security.md). The definitions include the proposed separate repo-host workflow and planned commands.
+Terms used in secret-manager's [usage guide](README.md), [implementation plan](PLAN.md), and [security notes](SECURITY.md). The definitions include the proposed separate repo-host workflow and planned commands.
 
 ## Hosts and roles
 
