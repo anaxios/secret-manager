@@ -46,6 +46,18 @@ With no arguments, `sm` runs `docker compose up` in the foreground. Arguments su
 - Blank lines and whole-line comments beginning with `#` are allowed. Spaces and tabs around each field are trimmed. Entry names are literal, so quotes and inline `#` characters are part of the name.
 - `sm` uses the first line of each decrypted entry and preserves its spaces and shell characters. An empty first line or NUL bytes anywhere in the output cause the lookup to fail. Mapped values override inherited values of the same name for Compose, and the calling shell keeps its original environment.
 
+## Versioning
+
+secret-manager follows [Semantic Versioning 2.0.0](https://semver.org/). The first beta is `1.0.0-beta.1`, a pre-release of the planned `1.0.0` stable release.
+
+The public interface includes the `sm` command name, its working-directory and argument-forwarding behavior, the documented `.secrets` format and reserved names, password-store selection and value handling, supported runtime requirements, and exit behavior. The wording of diagnostics and the script’s internal identifiers may change independently of this interface.
+
+- **Major** releases change the public interface incompatibly. Raising the minimum supported Bash version or rejecting a previously supported mapping for an otherwise compatible project requires a major release. Reset the minor and patch numbers to zero.
+- **Minor** releases add backward-compatible functionality or deprecate part of the public interface. Document deprecations and reset the patch number to zero.
+- **Patch** releases fix incorrect behavior while preserving the documented public interface.
+
+Use `MAJOR.MINOR.PATCH` without leading zeros. Git tags prefix the version with `v`, as in `v1.0.0`. A pre-release can use a SemVer suffix such as `-rc.1` and sorts before the corresponding stable release. Published versions and release tags are immutable. Release any correction under a new version.
+
 ## Security
 
 Use `sm` with trusted project files, service images, and a trusted Docker daemon. The wrapper passes decrypted values in the Compose process environment. When a service receives a value through `environment`, anyone with sufficient Docker API access can inspect it in the container configuration, and the application can expose it in logs. For images that read secrets from files, see [the security notes](security.md) for the Compose secrets option and its remaining exposure.
