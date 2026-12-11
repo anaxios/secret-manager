@@ -43,6 +43,8 @@ Use `sm -- init`, `sm -- repo`, or `sm -- enroll` to start a Compose service wit
 
 ## Initialize a shared store and enroll a host
 
+Run repo setup and key grants on the Git server. Run store setup and enrollment on the admin host. Transfer the publisher public key and each consumer's public bundle between hosts. The admin connects to the server through Git SSH as `sm-publisher`.
+
 The shared-store commands use GnuPG 2.2+, Git 2.28+, OpenSSH, GNU coreutils, and `flock`. The Linux Git server also needs `useradd` and `runuser`. Configure Git's commit author on the admin host and start with an empty `PASSWORD_STORE_DIR`. Use a separate GPG keyring and private `SM_STATE_DIR` on each host. The state directory defaults to `~/.local/state/secret-manager`. Set an absolute path outside the store with mode `0700` if you provide an existing directory.
 
 1. On the Git server, run as root to create the bare repository and its dedicated `sm-publisher` and `sm-reader` accounts.
@@ -104,7 +106,23 @@ The shared-store commands use GnuPG 2.2+, Git 2.28+, OpenSSH, GNU coreutils, and
    sm repo add-key production reader ./web-01-bundle/ssh.pub
    ```
 
-   The consumer can now clone `ssh://sm-reader@git.example.org/~/sm-stores/production.git` using its `consumer-web-01` private key in `SM_STATE_DIR` and a verified server host key.
+5. On the consumer, save the verified server host key and configure SSH to use the consumer identity. For example, add this to `~/.ssh/config`, adjusting the paths if needed.
+
+   ```sshconfig
+   Host production-reader
+       HostName git.example.org
+       User sm-reader
+       IdentityFile ~/.local/state/secret-manager/consumer-web-01
+       IdentitiesOnly yes
+       UserKnownHostsFile ~/verified-known-hosts
+       StrictHostKeyChecking yes
+   ```
+
+   Clone into an empty password-store directory. To fetch later changes, run `git pull --ff-only` in that checkout.
+
+   ```sh
+   git clone 'ssh://production-reader/~/sm-stores/production.git' "${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+   ```
 
 Publisher and consumer SSH keys use ECDSA P-384. If the enrollment push fails, retry the same `sm enroll` command with the same bundle and fingerprints. Keep the admin store on a clean `main` until the retry succeeds. If granting access fails after publication, retry `sm repo add-key` on the Git server.
 

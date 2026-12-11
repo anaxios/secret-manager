@@ -91,7 +91,7 @@ A compromised host can retain its private keys, old ciphertext, and any plaintex
 
 ### One operator interface
 
-Use `sm` for the full workflow, from initial setup through deployment and revocation. The script invokes GPG, `pass`, Git, SSH, and Docker Compose internally. Operators should be able to complete the workflow without issuing commands directly through those tools.
+Extend `sm` to cover the workflow from initial setup through deployment and revocation. The current workflow uses `sm` for repo, admin, and consumer setup and for SSH key grants. The repo operator configures OpenSSH, and consumers use Git for their initial checkout and subsequent pulls until `sm sync` is available.
 
 - Set up the admin and consumer identities through `sm`. Handle GPG key generation or import, fingerprint display and verification, and public-key export and import for enrollment. Keep private keys on their designated machines and support secure backup and recovery of the master key.
 - Manage password entries and recipient assignments through `sm`, including adding, updating, and removing secrets, re-encrypting affected entries when recipients change, and publishing and syncing updates.
