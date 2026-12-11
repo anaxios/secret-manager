@@ -64,23 +64,26 @@ With one shared bare repository, every consumer can fetch the encrypted files, e
 
 | Command | Responsibility |
 | --- | --- |
-| `sm init admin` and `sm init consumer` | Set up the admin store, bare Git remote, and consumer identities. |
-| `sm enroll HOST` | Register the host’s public keys and configure its directory’s recipients. |
+| `sm init repo REPO` | Create the bare repository and publisher and reader accounts on the Git server. |
+| `sm init admin` | Prepare the admin store and publisher key, then publish once the repo operator grants access. |
+| `sm init consumer` | Create consumer identities and export a public enrollment bundle. |
+| `sm enroll HOST` | Verify the public bundle, configure the host directory’s recipients, and publish the enrollment. |
+| `sm repo add-key` | Grant publisher or fetch-only SSH access on the Git server. |
 | `sm sync` | Planned. Fetch updates into the consumer’s local store. |
 | `sm revoke HOST` | Planned. Remove the host’s Git access and exclude its key from future encryption. |
 
-Dispatch subcommands by the first argument. When no subcommand matches, forward all arguments to Compose startup. Use a leading `--` to forward a service named `init` or `enroll`.
+Dispatch subcommands by the first argument. When no subcommand matches, forward all arguments to Compose startup. Use a leading `--` to forward a service named `init`, `repo`, or `enroll`.
 
 ### First milestone: initialize the store and enroll one host
 
 The initialization and enrollment commands use ECDSA P-384 for publisher and consumer SSH identities. See the [README](README.md#initialize-a-shared-store-and-enroll-a-host) for invocation and prerequisites.
 
-1. **Initialize on the admin machine.** `sm init` creates the local encrypted store and provisions a dedicated bare repository through the server's administrative SSH connection. It generates a master GPG key or uses a secret key already imported into the admin keyring, creates a separate SSH publisher identity, and records their fingerprints and the verified server host key in local configuration. Keep private keys in the admin's GPG keyring and SSH key directory, outside the store and Git history. Configure the root `.gpg-id` for the master key and publish the initial commit. If a previous run already configured the same store, reuse its identities and continue from the last completed step. Stop if the requested remote or fingerprints conflict with existing configuration.
-2. **Prepare the consumer identity.** `sm init consumer` generates or reuses local SSH and GPG keys and exports an enrollment bundle containing the hostname and both public keys. Keep the private keys in the consumer's SSH key directory and GPG keyring. Show the SSH and full GPG fingerprints on the consumer so the admin can verify them over a trusted channel independent of the bundle.
-3. **Enroll on the admin machine.** `sm enroll HOST` checks that the bundle names the requested host and verifies both fingerprints before making changes. Accept a single hostname label as the directory name. Record the verified fingerprints, set `hosts/HOST/.gpg-id` to the master and consumer fingerprints, and re-encrypt any existing entries in that directory. Commit and publish those changes before granting the consumer's SSH key access. Restrict that key to fetching the designated repository, with interactive shells and forwarding disabled. Keep publisher and server administration access separate from consumer access.
-4. **Recover from interruptions.** Serialize enrollment for the store. Stage recipient and ciphertext changes together and publish with a normal fast-forward push. If publication fails, keep the prepared commit for retry and withhold SSH access. If SSH provisioning fails after publication, report the pending access grant and retry it with the same verified keys. On retry, check both the published commit and the server grant before reporting success. If an existing host presents a different fingerprint, stop and require an explicit key replacement workflow.
+1. **Initialize on the Git server.** `sm init repo` creates the bare repository. The publisher account owns it and the reader group has read access. The repo operator configures OpenSSH to use the root-owned authorization files. Each managed key is restricted to Git receive or upload for its designated repository.
+2. **Initialize on the admin machine.** `sm init admin --prepare` creates the local store, configures the master recipient, and exports the publisher public key. The repo operator authorizes that key. The admin reruns initialization without `--prepare` to publish the initial commit over Git SSH.
+3. **Prepare and enroll the consumer.** `sm init consumer` exports its hostname and public keys. `sm enroll HOST` verifies the bundle and both fingerprints, updates `hosts/HOST/.gpg-id`, re-encrypts existing entries, and publishes the enrollment. The repo operator then uses `sm repo add-key` to grant fetch access. A reader key must match a published enrollment.
+4. **Recover from interruptions.** Serialize enrollment for the store. Stage recipient and ciphertext changes together and publish with a fast-forward push. If publication fails, keep the prepared commit for retry. If SSH authorization fails after publication, retry the grant on the repo host. If an existing host presents a different fingerprint, stop and require an explicit key replacement workflow.
 
-Verify the milestone with Bats and stubbed GPG, `pass`, Git, SSH, and Docker. Cover repeated runs, fingerprint mismatches, host names that contain path separators, failed re-encryption, rejected pushes, interrupted access grants, and Compose argument forwarding. Use disposable keys and a test bare repository for an end-to-end check that the consumer can fetch, can decrypt a test entry in its own directory, and is denied decryption of another host's test entry and denied Git push access.
+Verify the milestone with Bats, an isolated bare Git repository, and stubbed GPG, SSH, account management, `pass`, and Docker. Cover separate setup, repeated runs, fingerprint mismatches, failed re-encryption, rejected pushes, repo-host authorization after publication, and Compose argument forwarding.
 
 ### Revocation and rotation
 

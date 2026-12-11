@@ -5,7 +5,9 @@ setup() {
     export TEST_GIT
     TEST_GIT=$(command -v git)
     export TEST_ROOT="$BATS_TEST_TMPDIR"
-    export TEST_SERVER="$TEST_ROOT/server"
+    export SM_REPO_ROOT="$TEST_ROOT/server"
+    export TEST_BARE="$SM_REPO_ROOT/demo/repo.git"
+    export TEST_AUTH="$SM_REPO_ROOT/authorized_keys"
     export SM_STATE_DIR="$TEST_ROOT/admin state"
     export PASSWORD_STORE_DIR="$TEST_ROOT/store"
     export HOME="$TEST_ROOT/home"
@@ -16,7 +18,7 @@ setup() {
     export TEST_CONSUMER=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
     export TEST_SSH="SHA256:$(printf '%043d' 2)"
     export PATH="$TEST_ROOT/bin:$PATH"
-    mkdir -p "$TEST_SERVER" "$TEST_ROOT/bin" "$HOME"
+    mkdir -p "$TEST_ROOT/bin" "$HOME"
     printf 'verified host key\n' > "$TEST_ROOT/known hosts"
 
     cat > "$TEST_ROOT/bin/git" <<'STUB'
@@ -24,21 +26,54 @@ setup() {
 if [[ $1 == -C && $3 == push ]]; then
     [[ $GIT_SSH_COMMAND == *StrictHostKeyChecking=yes* && $GIT_SSH_COMMAND == *IdentitiesOnly=yes* &&
         $4 == ssh://admin@git.example/~/sm-stores/demo.git ]] || exit 90
-    [[ ! -e $TEST_ROOT/reject-push ]] || exit 91
-    exec "$TEST_GIT" -C "$2" push "$TEST_SERVER/sm-stores/demo.git" "$5"
+    [[ -s $TEST_AUTH/sm-publisher && ! -e $TEST_ROOT/reject-push ]] || exit 91
+    exec "$TEST_GIT" -C "$2" push "$TEST_BARE" "$5"
 fi
 exec "$TEST_GIT" "$@"
 STUB
     cat > "$TEST_ROOT/bin/ssh" <<'STUB'
 #!/usr/bin/env bash
-[[ $* == *StrictHostKeyChecking=yes* && ${*: -3} == 'admin@git.example bash -s' ]] || exit 92
-script=$(cat)
-if [[ $script == *role=consumer* ]]; then
-    [[ ! -e $TEST_ROOT/reject-grant ]] || exit 93
-    "$TEST_GIT" --git-dir="$TEST_SERVER/sm-stores/demo.git" show main:hosts/web-01/.gpg-id >/dev/null || exit 94
+if [[ ${TEST_AUTH_AS_READER:-0} == 1 && $* == *sm-reader@git.example* ]]; then
+    command=$(awk -F '"' '/^restrict,command=/ {print $2; exit}' "$TEST_AUTH/sm-reader")
+    [[ -n $command ]] || exit 92
+    export GIT_TEST_ASSUME_DIFFERENT_OWNER=1
+    exec sh -c "$command"
 fi
-cd "$TEST_SERVER" || exit 95
-exec bash -s <<< "$script"
+touch "$TEST_ROOT/unexpected-ssh"
+exit 92
+STUB
+    cat > "$TEST_ROOT/bin/id" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+    -u) printf '%s\n' "${TEST_REPO_UID:-0}" ;;
+    '-u sm-publisher'|'-g sm-publisher')
+        [[ ${TEST_CREATE_ACCOUNTS:-0} == 0 || -f $TEST_ROOT/sm-publisher ]] || exit 93
+        printf '1001\n'
+        ;;
+    '-u sm-reader'|'-g sm-reader')
+        [[ ${TEST_CREATE_ACCOUNTS:-0} == 0 || -f $TEST_ROOT/sm-reader ]] || exit 93
+        printf '1002\n'
+        ;;
+    *) exit 93 ;;
+esac
+STUB
+    cat > "$TEST_ROOT/bin/useradd" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == --create-home && $2 == --user-group && $3 == --shell && $4 == /bin/sh ]] || exit 95
+case $5 in
+    sm-publisher|sm-reader) touch "$TEST_ROOT/$5" ;;
+    *) exit 95 ;;
+esac
+STUB
+    cat > "$TEST_ROOT/bin/chown" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == -R && $3 == 1001:1002 ]]
+STUB
+    cat > "$TEST_ROOT/bin/runuser" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == -u && $2 == sm-reader && $3 == -- ]] || exit 94
+shift 3
+exec "$@"
 STUB
     cat > "$TEST_ROOT/bin/ssh-keygen" <<'STUB'
 #!/usr/bin/env bash
@@ -95,9 +130,27 @@ STUB
     chmod +x "$TEST_ROOT/bin/"*
 }
 
-initialize_admin() {
+initialize_repo() {
+    run "$sm" init repo demo
+    [ "$status" -eq 0 ]
+}
+
+prepare_admin() {
+    run "$sm" init admin --prepare admin@git.example demo "$TEST_ROOT/known hosts" "$TEST_MASTER"
+    [ "$status" -eq 0 ]
+}
+
+publish_admin() {
     run "$sm" init admin admin@git.example demo "$TEST_ROOT/known hosts" "$TEST_MASTER"
     [ "$status" -eq 0 ]
+}
+
+initialize_admin() {
+    initialize_repo
+    prepare_admin
+    run "$sm" repo add-key demo publisher "$SM_STATE_DIR/publisher.pub"
+    [ "$status" -eq 0 ]
+    publish_admin
 }
 
 prepare_bundle() {
@@ -112,16 +165,42 @@ enroll() {
 }
 
 remote_head() {
-    "$TEST_GIT" --git-dir="$TEST_SERVER/sm-stores/demo.git" rev-parse main
+    "$TEST_GIT" --git-dir="$TEST_BARE" rev-parse main
 }
 
-@test "admin init provisions a single restricted publisher and retries without new keys or commits" {
-    initialize_admin
+@test "repo init creates an empty bare repository and reuses it" {
+    export TEST_CREATE_ACCOUNTS=1
+    initialize_repo
+    [ -f "$TEST_ROOT/sm-publisher" ]
+    [ -f "$TEST_ROOT/sm-reader" ]
+    [ "$("$TEST_GIT" --git-dir="$TEST_BARE" rev-parse --is-bare-repository)" = true ]
+    [ "$("$TEST_GIT" --git-dir="$TEST_BARE" config core.sharedRepository)" = 0640 ]
+    [ "$(stat -c '%a' "$TEST_BARE")" = 2750 ]
+    [ ! -e "$SM_STATE_DIR/admin" ]
+    initialize_repo
+    run env TEST_REPO_UID=1000 "$sm" init repo other
+    [ "$status" -eq 1 ]
+    [[ $output == *'as root on the Git server'* ]]
+}
+
+@test "admin prepares locally and publishes after the repo host authorizes its public key" {
+    prepare_admin
+    [ ! -e "$TEST_BARE" ]
+    [ -s "$SM_STATE_DIR/publisher.pub" ]
+    run "$sm" init admin admin@git.example demo "$TEST_ROOT/known hosts" "$TEST_MASTER"
+    [ "$status" -eq 1 ]
+    [[ $output == *'authorize the publisher key on the repo host'* ]]
+    initialize_repo
+    run "$sm" repo add-key demo publisher "$SM_STATE_DIR/publisher.pub"
+    [ "$status" -eq 0 ]
+    publish_admin
     first=$(remote_head)
-    initialize_admin
+    publish_admin
     [ "$(remote_head)" = "$first" ]
     [ "$(cat "$PASSWORD_STORE_DIR/.gpg-id")" = "$TEST_MASTER" ]
-    [ "$(grep -c git-receive-pack "$TEST_SERVER/.ssh/authorized_keys")" -eq 1 ]
+    [ "$(grep -c receive-pack "$TEST_AUTH/sm-publisher")" -eq 1 ]
+    [ ! -e "$TEST_AUTH/sm-reader" ]
+    [ ! -e "$TEST_ROOT/unexpected-ssh" ]
     run "$sm" init admin admin@git.example different "$TEST_ROOT/known hosts" "$TEST_MASTER"
     [ "$status" -eq 1 ]
     [[ $output == *'conflict'* ]]
@@ -166,7 +245,7 @@ remote_head() {
     [ "$status" -eq 1 ]
     [[ $output == *'GPG fingerprint mismatch'* ]]
     [ ! -e "$TEST_ROOT/imports" ]
-    ! grep -q git-upload-pack "$TEST_SERVER/.ssh/authorized_keys"
+    [ ! -e "$TEST_AUTH/sm-reader" ]
 }
 
 @test "enrollment requires an ECDSA P-384 SSH key" {
@@ -179,9 +258,12 @@ remote_head() {
     [ ! -e "$TEST_ROOT/imports" ]
 }
 
-@test "enrollment publishes ciphertext and a fetch-only key once" {
+@test "reader access is granted on the repo only after enrollment is published" {
     initialize_admin
     prepare_bundle
+    run "$sm" repo add-key demo reader "$bundle/ssh.pub"
+    [ "$status" -eq 1 ]
+    [[ $output == *'must match an enrollment'* ]]
     mkdir -p "$PASSWORD_STORE_DIR/hosts/web-01"
     printf 'dummy\n' > "$PASSWORD_STORE_DIR/hosts/web-01/entry.gpg"
     "$TEST_GIT" -C "$PASSWORD_STORE_DIR" add hosts
@@ -191,12 +273,30 @@ remote_head() {
     first=$(remote_head)
     [ "$(cat "$PASSWORD_STORE_DIR/hosts/web-01/.gpg-id")" = "$TEST_MASTER"$'\n'"$TEST_CONSUMER" ]
     [ "$(cat "$PASSWORD_STORE_DIR/hosts/web-01/entry.gpg")" = 'encrypted: dummy' ]
-    grep -F 'restrict,command="git-upload-pack '\''sm-stores/demo.git'\''" ecdsa-sha2-nistp384' \
-        "$TEST_SERVER/.ssh/authorized_keys"
+    [ ! -e "$TEST_AUTH/sm-reader" ]
+    [ ! -e "$TEST_ROOT/unexpected-ssh" ]
+    run "$sm" repo add-key demo reader "$bundle/ssh.pub"
+    [ "$status" -eq 0 ]
+    grep -E 'restrict,command="git -c safe.directory=[^ ]+ upload-pack .*" ecdsa-sha2-nistp384' \
+        "$TEST_AUTH/sm-reader"
+    reader_url=ssh://sm-reader@git.example/~/sm-stores/demo.git
+    run env TEST_AUTH_AS_READER=1 "$TEST_GIT" ls-remote --exit-code "$reader_url" refs/heads/main
+    [ "$status" -eq 0 ]
+    [[ $output == "$first"* ]]
+    run env TEST_AUTH_AS_READER=1 timeout 8 "$TEST_GIT" -C "$PASSWORD_STORE_DIR" \
+        push "$reader_url" HEAD:refs/heads/reader-push
+    [ "$status" -eq 1 ]
+    run "$TEST_GIT" --git-dir="$TEST_BARE" show-ref --verify --quiet refs/heads/reader-push
+    [ "$status" -eq 1 ]
+    run "$sm" repo add-key demo reader "$bundle/ssh.pub"
+    [ "$status" -eq 0 ]
+    [ "$(grep -c upload-pack "$TEST_AUTH/sm-reader")" -eq 1 ]
+    run "$sm" repo add-key demo publisher "$bundle/ssh.pub"
+    [ "$status" -eq 1 ]
+    [[ $output == *'already authorized with different access'* ]]
     enroll
     [ "$status" -eq 0 ]
     [ "$(remote_head)" = "$first" ]
-    [ "$(grep -c git-upload-pack "$TEST_SERVER/.ssh/authorized_keys")" -eq 1 ]
 }
 
 @test "re-encryption failure leaves the working tree and remote untouched" {
@@ -214,10 +314,10 @@ remote_head() {
     [ "$(cat "$PASSWORD_STORE_DIR/hosts/web-01/entry.gpg")" = dummy ]
     [ -z "$("$TEST_GIT" -C "$PASSWORD_STORE_DIR" status --porcelain)" ]
     [ "$(remote_head)" = "$first" ]
-    ! grep -q git-upload-pack "$TEST_SERVER/.ssh/authorized_keys"
+    [ ! -e "$TEST_AUTH/sm-reader" ]
 }
 
-@test "rejected push and interrupted grant retry the same prepared commit" {
+@test "a rejected push keeps the prepared commit for a retry" {
     initialize_admin
     prepare_bundle
     first=$(remote_head)
@@ -227,26 +327,26 @@ remote_head() {
     [[ $output == *'could not publish enrollment'* ]]
     pending=$("$TEST_GIT" -C "$PASSWORD_STORE_DIR" rev-parse refs/sm/pending/web-01)
     [ "$(remote_head)" = "$first" ]
-    ! grep -q git-upload-pack "$TEST_SERVER/.ssh/authorized_keys"
-    mv "$TEST_ROOT/reject-push" "$TEST_ROOT/reject-grant"
-    enroll
+    run "$sm" repo add-key demo reader "$bundle/ssh.pub"
     [ "$status" -eq 1 ]
-    [[ $output == *'SSH access grant is pending'* ]]
-    [ "$(remote_head)" = "$pending" ]
-    ! grep -q git-upload-pack "$TEST_SERVER/.ssh/authorized_keys"
-    mv "$TEST_ROOT/reject-grant" "$TEST_ROOT/previously-rejected"
+    mv "$TEST_ROOT/reject-push" "$TEST_ROOT/previously-rejected"
     enroll
     [ "$status" -eq 0 ]
     [ "$(remote_head)" = "$pending" ]
     [ -z "$("$TEST_GIT" -C "$PASSWORD_STORE_DIR" for-each-ref refs/sm/pending/)" ]
+    [ ! -e "$TEST_AUTH/sm-reader" ]
+    run "$sm" repo add-key demo reader "$bundle/ssh.pub"
+    [ "$status" -eq 0 ]
 }
 
 @test "existing unrestricted SSH authorization is rejected rather than duplicated" {
     initialize_admin
     prepare_bundle
-    cat "$bundle/ssh.pub" >> "$TEST_SERVER/.ssh/authorized_keys"
     enroll
+    [ "$status" -eq 0 ]
+    cat "$bundle/ssh.pub" > "$TEST_AUTH/sm-reader"
+    run "$sm" repo add-key demo reader "$bundle/ssh.pub"
     [ "$status" -eq 1 ]
-    [[ $output == *'SSH access grant is pending'* ]]
-    ! grep -q git-upload-pack "$TEST_SERVER/.ssh/authorized_keys"
+    [[ $output == *'already authorized with different access'* ]]
+    ! grep -q upload-pack "$TEST_AUTH/sm-reader"
 }

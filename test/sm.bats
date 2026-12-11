@@ -229,12 +229,13 @@ assert_rejected() {
 @test "explicit Compose dispatch accepts services named after sm subcommands" {
     printf 'RCON_PASSWORD=minecraft/rcon\n' > .secrets
 
-    run "$sm" -- init enroll
+    run "$sm" -- init repo enroll
 
     [ "$status" -eq 0 ]
     mapfile -d '' -t call < docker-call
-    [ "${#call[@]}" -eq 7 ]
+    [ "${#call[@]}" -eq 8 ]
     [ "${call[4]}" = up ]
     [ "${call[5]}" = init ]
-    [ "${call[6]}" = enroll ]
+    [ "${call[6]}" = repo ]
+    [ "${call[7]}" = enroll ]
 }

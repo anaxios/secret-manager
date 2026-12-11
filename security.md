@@ -24,7 +24,9 @@ Changing the value in `pass` takes effect for the environment-based setup when t
 
 ## Shared-store access
 
-Keep the admin's SSH login, the publisher key, and consumer keys separate. The dedicated server account gives the admin shell access for provisioning, forces the publisher key to run Git's receive command, and forces each consumer key to run Git's fetch command for the designated repository. Generated key entries disable PTYs and forwarding. Keep server-side SSH configuration and other authorization sources under admin control. [OpenSSH authorized keys](https://man.openbsd.org/sshd#AUTHORIZED_KEYS_FILE_FORMAT)
+The repo operator manages SSH access locally with root-owned authorization files. Publisher keys run Git receive under `sm-publisher`, and consumer keys run Git upload under `sm-reader`. The reader's group can read the repository files. The publisher account owns them and can write them. Managed keys are scoped to one repository and disable PTYs and forwarding. Configure the two dedicated accounts to use the managed files and keep other SSH authorization sources under the repo operator's control. [OpenSSH authorized keys](https://man.openbsd.org/sshd#AUTHORIZED_KEYS_FILE_FORMAT)
+
+The admin uses Git SSH to publish the encrypted store. `sm repo add-key` grants a reader key only when its fingerprint appears in an enrollment on the published `main` branch.
 
 Publisher and consumer SSH keys use ECDSA P-384. The private keys are generated without a passphrase to support unattended Git calls. Keep them in the user-owned state directory and protect backups with encryption. Verify the server host key before initializing the store and verify each consumer's full GPG and SSH fingerprints independently of its public bundle.
 
