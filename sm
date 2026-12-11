@@ -84,7 +84,8 @@ for cws_index in "${!cws_names[@]}"; do
         cws_die "$cws_context: could not open pass output"
     cws_pass_pid=$!
     cws_output=
-    if IFS= read -r -d '' -u "$cws_pass_fd" cws_output; then
+    # A caller's shell timeout must not interrupt a slow decryption.
+    if TMOUT=0 IFS= read -r -d '' -u "$cws_pass_fd" cws_output; then
         exec {cws_pass_fd}<&-
         wait "$cws_pass_pid" || :
         cws_die "$cws_context: password-store output contains a NUL byte"

@@ -17,6 +17,10 @@ printf '%s\n' "$3" >> "$SM_TEST_ROOT/pass-calls"
 [[ ! ${cws_output+x} ]] || exit 91
 case $3 in
     minecraft/rcon) printf '%s\nusername: test\n' "$SM_TEST_PASSWORD" ;;
+    slow)
+        sleep 2
+        printf '%s\n' "$SM_TEST_PASSWORD"
+        ;;
     '-other entry=literal#') printf 'second password' ;;
     empty) printf '\nmetadata\n' ;;
     binary) printf 'binary\0secret\n' ;;
@@ -32,6 +36,7 @@ STUB
     cat > "$BATS_TEST_TMPDIR/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\0' "$PWD" "$RCON_PASSWORD" "$OTHER_SECRET" "$@" > "$SM_TEST_ROOT/docker-call"
+printf '%s' "${TMOUT-}" > "$SM_TEST_ROOT/docker-tmout"
 exit "${SM_TEST_DOCKER_STATUS:-0}"
 STUB
     chmod +x "$BATS_TEST_TMPDIR/bin/pass" "$BATS_TEST_TMPDIR/bin/docker"
@@ -172,6 +177,18 @@ assert_rejected() {
     assert_rejected '.secrets:2: OTHER_SECRET: pass show failed'
     [ "$(<pass-calls)" = $'minecraft/rcon\nfailure' ]
     [[ $output != *"$SM_TEST_PASSWORD"* ]]
+}
+
+@test "waits for a slow pass lookup with an inherited TMOUT" {
+    touch "$PASSWORD_STORE_DIR/slow.gpg"
+    printf 'RCON_PASSWORD=slow\n' > .secrets
+
+    run env TMOUT=1 "$sm"
+
+    [ "$status" -eq 0 ]
+    mapfile -d '' -t call < docker-call
+    [ "${call[1]}" = "$SM_TEST_PASSWORD" ]
+    [ "$(<docker-tmout)" = 1 ]
 }
 
 @test "reports missing dependencies before querying the store" {
