@@ -21,6 +21,7 @@ In agent workspaces that provide `.ssh/codex_project`, use that identity for `or
 
 ## Change checklist
 
+- [ ] Use ECDSA with the NIST P-384 curve for secret-manager SSH keys in code, tests, and examples. Generate these keys with `ssh-keygen -t ecdsa -b 384`. Ed25519 is deprecated for secret-manager SSH keys.
 - [ ] Use uppercase names with the lowercase `.md` extension for Markdown files.
 - [ ] Add or update corresponding Bats tests in `test/` for every feature, fix, or other change to `sm`. Test the expected behavior and relevant failure paths. Use dummy credentials and stub `pass` and `docker` so the suite runs independently of local secrets and Docker.
 - [ ] Keep `sm` compatible with the Bash minimum documented in `README.md` and enforced by the script. Check compatibility at that minimum when introducing Bash features.
