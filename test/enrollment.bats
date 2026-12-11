@@ -43,18 +43,21 @@ STUB
     cat > "$TEST_ROOT/bin/ssh-keygen" <<'STUB'
 #!/usr/bin/env bash
 case $1 in
-    -q) touch "${!#}" ;;
+    -q)
+        [[ $2 == -t && $3 == ecdsa && $4 == -b && $5 == 384 ]] || exit 96
+        touch "${!#}"
+        ;;
     -y)
         case $3 in
-            */publisher) printf 'ssh-ed25519 %068d test\n' 1 ;;
-            */consumer-*) printf 'ssh-ed25519 %068d test\n' 2 ;;
+            */publisher) printf 'ecdsa-sha2-nistp384 %0182d== test\n' 1 ;;
+            */consumer-*) printf 'ecdsa-sha2-nistp384 %0182d== test\n' 2 ;;
             *) exit 96 ;;
         esac
         ;;
     -l)
         read -r type key rest < "${!#}"
-        [[ $type == ssh-ed25519 ]] || exit 97
-        printf '256 SHA256:%043d test (ED25519)\n' "${key: -1}"
+        [[ $type == ecdsa-sha2-nistp384 ]] || exit 97
+        printf '384 SHA256:%043d test (ECDSA)\n' "${key: -3:1}"
         ;;
     *) exit 98 ;;
 esac
@@ -166,6 +169,16 @@ remote_head() {
     ! grep -q git-upload-pack "$TEST_SERVER/.ssh/authorized_keys"
 }
 
+@test "enrollment requires an ECDSA P-384 SSH key" {
+    initialize_admin
+    prepare_bundle
+    printf 'ssh-ed25519 %068d test\n' 2 > "$bundle/ssh.pub"
+    enroll
+    [ "$status" -eq 1 ]
+    [[ $output == *'expected an ECDSA P-384 SSH public key'* ]]
+    [ ! -e "$TEST_ROOT/imports" ]
+}
+
 @test "enrollment publishes ciphertext and a fetch-only key once" {
     initialize_admin
     prepare_bundle
@@ -178,7 +191,7 @@ remote_head() {
     first=$(remote_head)
     [ "$(cat "$PASSWORD_STORE_DIR/hosts/web-01/.gpg-id")" = "$TEST_MASTER"$'\n'"$TEST_CONSUMER" ]
     [ "$(cat "$PASSWORD_STORE_DIR/hosts/web-01/entry.gpg")" = 'encrypted: dummy' ]
-    grep -F 'restrict,command="git-upload-pack '\''sm-stores/demo.git'\''" ssh-ed25519' \
+    grep -F 'restrict,command="git-upload-pack '\''sm-stores/demo.git'\''" ecdsa-sha2-nistp384' \
         "$TEST_SERVER/.ssh/authorized_keys"
     enroll
     [ "$status" -eq 0 ]

@@ -69,7 +69,7 @@ The enrollment commands use GnuPG 2.2+, Git 2.28+, OpenSSH, GNU coreutils, and `
 
    Enrollment publishes the host's recipient settings and re-encrypted entries before granting read-only SSH access. If publication or access provisioning fails, repeat the same command with the same bundle and fingerprints. Leave the store on a clean `main` until the retry succeeds.
 
-The bare repository is at `sm-stores/production.git` relative to the server account's home. The consumer's checkout and ongoing publishing, sync, and revocation have separate roadmap milestones. See [the implementation plan](plan.md#roadmap-for-multi-host-secret-sharing).
+The bare repository is at `sm-stores/production.git` relative to the server account's home. The generated publisher and consumer SSH keys use ECDSA P-384. The consumer's checkout and ongoing publishing, sync, and revocation have separate roadmap milestones. See [the implementation plan](plan.md#roadmap-for-multi-host-secret-sharing).
 
 ## Mapping rules
 

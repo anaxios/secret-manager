@@ -73,7 +73,7 @@ Dispatch subcommands by the first argument. When no subcommand matches, forward 
 
 ### First milestone: initialize the store and enroll one host
 
-The initialization and enrollment commands are implemented. See the [README](README.md#initialize-a-shared-store-and-enroll-a-host) for invocation and prerequisites.
+The initialization and enrollment commands use ECDSA P-384 for publisher and consumer SSH identities. See the [README](README.md#initialize-a-shared-store-and-enroll-a-host) for invocation and prerequisites.
 
 1. **Initialize on the admin machine.** `sm init` creates the local encrypted store and provisions a dedicated bare repository through the server's administrative SSH connection. It generates a master GPG key or uses a secret key already imported into the admin keyring, creates a separate SSH publisher identity, and records their fingerprints and the verified server host key in local configuration. Keep private keys in the admin's GPG keyring and SSH key directory, outside the store and Git history. Configure the root `.gpg-id` for the master key and publish the initial commit. If a previous run already configured the same store, reuse its identities and continue from the last completed step. Stop if the requested remote or fingerprints conflict with existing configuration.
 2. **Prepare the consumer identity.** `sm init consumer` generates or reuses local SSH and GPG keys and exports an enrollment bundle containing the hostname and both public keys. Keep the private keys in the consumer's SSH key directory and GPG keyring. Show the SSH and full GPG fingerprints on the consumer so the admin can verify them over a trusted channel independent of the bundle.

@@ -157,7 +157,7 @@ cws_state() {
 cws_identity() {
     local key=$1 name=$2 requested=${3-} uid fingerprint ssh_fingerprint
     if [[ ! -f $key ]]; then
-        ssh-keygen -q -t ed25519 -N '' -f "$key" || cws_die 'could not generate SSH identity'
+        ssh-keygen -q -t ecdsa -b 384 -N '' -f "$key" || cws_die 'could not generate SSH identity'
     fi
     ssh-keygen -y -f "$key" > "$cws_tmp/identity.pub" || cws_die 'could not read SSH identity'
     ssh_fingerprint=$(cws_ssh_fingerprint "$cws_tmp/identity.pub") || cws_die 'invalid identity'
@@ -180,20 +180,21 @@ cws_identity() {
 }
 
 cws_ssh_fingerprint() {
-    local bits fingerprint
+    local bits fingerprint description
     local result
     result=$(ssh-keygen -l -E sha256 -f "$1") || cws_die 'invalid SSH public key'
-    read -r bits fingerprint _ <<< "$result"
-    [[ $bits == 256 && $fingerprint =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] ||
-        cws_die 'expected an Ed25519 SSH public key'
+    read -r bits fingerprint description <<< "$result"
+    [[ $bits == 384 && $description == *'(ECDSA)' &&
+        $fingerprint =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] ||
+        cws_die 'expected an ECDSA P-384 SSH public key'
     printf '%s\n' "$fingerprint"
 }
 
 cws_read_ssh_key() {
     local type key
     read -r type key _ < "$1" || cws_die 'could not read SSH public key'
-    [[ $type == ssh-ed25519 && $key =~ ^[A-Za-z0-9+/]{68}$ ]] ||
-        cws_die 'expected an Ed25519 SSH public key'
+    [[ $type == ecdsa-sha2-nistp384 && $key =~ ^[A-Za-z0-9+/]{182}==$ ]] ||
+        cws_die 'expected an ECDSA P-384 SSH public key'
     printf '%s %s\n' "$type" "$key"
 }
 
