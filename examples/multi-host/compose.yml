@@ -1,0 +1,28 @@
+x-client: &client
+  image: debian:bookworm-slim
+  command:
+    - bash
+    - -ec
+    - |
+      apt-get update
+      apt-get install -y --no-install-recommends bash git openssh-client gnupg pass util-linux
+      exec sleep infinity
+  volumes:
+    - ../../sm:/usr/local/bin/sm:ro
+
+services:
+  repo:
+    image: debian:bookworm-slim
+    command:
+      - bash
+      - -ec
+      - |
+        apt-get update
+        apt-get install -y --no-install-recommends bash git openssh-server passwd util-linux
+        exec sleep infinity
+  admin:
+    <<: *client
+  consumer-one:
+    <<: *client
+  consumer-two:
+    <<: *client
