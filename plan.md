@@ -43,3 +43,53 @@ The first argument is the dispatch key for future subcommands. Register named ha
 Run `bash -n sm` and `bats test/` from the checkout. The [Bats suite](test/sm.bats) uses dummy entries and stubs to check argument forwarding, working directory, password handling, inherited values, malformed mappings, missing dependencies, store lookup failures, and Docker exit status. It verifies that a lookup that emits output and then fails prevents Docker from starting and keeps the dummy value out of diagnostics under xtrace.
 
 The suite has passed under Bash 4.4.12 and 5.2.15, and a separate check verified that Bash 4.3 reports the version requirement. The [manual Compose smoke test](README.md#manual-compose-smoke-test) uses a disposable `pass` entry and checks the expected value inside the container without printing it.
+
+## Roadmap for multi-host secret sharing
+
+Expand `sm` to manage an encrypted password store shared across hosts.
+
+- **Admin machine** holds the master GPG private key, manages recipients, and publishes updates.
+- **Git server** hosts a bare repository and distributes the encrypted store over SSH. It needs no GPG private keys.
+- **Consumer hosts** pull the store and decrypt only the secrets assigned to them.
+
+### Host access
+
+Each consumer generates its own SSH and GPG keys locally. The SSH identity can fetch from the designated bare repository through `git-upload-pack`. The admin uses a separate publisher identity to push updates. [Git pack protocol](https://git-scm.com/docs/gitprotocol-pack)
+
+The host’s GPG public key is added as a recipient for its own `pass` directory. For example, `hosts/web-01/` lists the master key and the `web-01` key, while `hosts/db-01/` lists the master key and the `db-01` key. Each directory explicitly includes the master key so the admin can recover its contents. [Password Store manual](https://manpages.opensuse.org/Leap-15.6/password-store/pass.1.en.html)
+
+With one shared bare repository, every consumer can fetch the encrypted files, entry names, and history exposed by that repository. Per-directory GPG recipients limit which secret values each host can decrypt. Use separate bare repositories per host or trust group if entry names and history also need to be isolated.
+
+### Proposed commands
+
+| Command | Responsibility |
+| --- | --- |
+| `sm init` | Set up the admin store and bare Git remote with a separate publisher identity. |
+| `sm enroll HOST` | Register the host’s public keys and configure its directory’s recipients. |
+| `sm sync` | Fetch updates into the consumer’s local store. |
+| `sm revoke HOST` | Remove the host’s Git access and exclude its key from future encryption. |
+
+Dispatch proposed subcommands by the first argument. When no subcommand matches, forward all arguments to Compose startup.
+
+### First milestone: initialize the store and enroll one host
+
+Implement this milestone after the command dispatch change lands. Keep no-argument startup and Compose flag forwarding covered by regression tests. Before releasing the subcommands, document how to start a Compose service named `init` or `enroll` and assess the new reserved names under the versioning policy.
+
+1. **Initialize on the admin machine.** `sm init` creates the local encrypted store and provisions a dedicated bare repository through the server's administrative SSH connection. It generates or imports the master GPG key, creates a separate SSH publisher identity, and records their fingerprints and the verified server host key in local configuration. Keep private keys in the admin's GPG keyring and SSH key directory, outside the store and Git history. Configure the root `.gpg-id` for the master key and publish the initial commit. If a previous run already configured the same store, reuse its identities and continue from the last completed step. Stop if the requested remote or fingerprints conflict with existing configuration.
+2. **Prepare the consumer identity.** Provide a consumer mode of `sm init` that generates or reuses local SSH and GPG keys and exports an enrollment bundle containing the hostname and both public keys. Keep the private keys in the consumer's SSH key directory and GPG keyring. Show the SSH and full GPG fingerprints on the consumer so the admin can verify them over a trusted channel independent of the bundle.
+3. **Enroll on the admin machine.** `sm enroll HOST` checks that the bundle names the requested host and verifies both fingerprints before making changes. Accept a single hostname label as the directory name. Record the verified fingerprints, set `hosts/HOST/.gpg-id` to the master and consumer fingerprints, and re-encrypt any existing entries in that directory. Commit and publish those changes before granting the consumer's SSH key access. Restrict that key to fetching the designated repository, with interactive shells and forwarding disabled. Keep publisher and server administration access separate from consumer access.
+4. **Recover from interruptions.** Serialize enrollment for the store. Stage recipient and ciphertext changes together and publish with a normal fast-forward push. If publication fails, keep the prepared commit for retry and withhold SSH access. If SSH provisioning fails after publication, report the pending access grant and retry it with the same verified keys. On retry, check both the published commit and the server grant before reporting success. If an existing host presents a different fingerprint, stop and require an explicit key replacement workflow.
+
+Verify the milestone with Bats and stubbed GPG, `pass`, Git, SSH, and Docker. Cover repeated runs, fingerprint mismatches, host names that contain path separators, failed re-encryption, rejected pushes, interrupted access grants, and Compose argument forwarding. Use disposable keys and a test bare repository for an end-to-end check that the consumer can fetch, can decrypt a test entry in its own directory, and is denied decryption of another host's test entry and denied Git push access.
+
+### Revocation and rotation
+
+A compromised host can retain its private keys, old ciphertext, and any plaintext it already read. Remove its SSH access and GPG recipient, then rotate the affected credentials and publish the replacements for the remaining recipients.
+
+### One operator interface
+
+Use `sm` for the full workflow, from initial setup through deployment and revocation. The script invokes GPG, `pass`, Git, SSH, and Docker Compose internally. Operators should be able to complete the workflow without issuing commands directly through those tools.
+
+- Set up the admin and consumer identities through `sm`. Handle GPG key generation or import, fingerprint display and verification, and public-key export and import for enrollment. Keep private keys on their designated machines and support secure backup and recovery of the master key.
+- Manage password entries and recipient assignments through `sm`, including adding, updating, and removing secrets, re-encrypting affected entries when recipients change, and publishing and syncing updates.
+- Deploy and manage Compose workloads through `sm`, including loading the required secrets and forwarding workload arguments to Compose.
