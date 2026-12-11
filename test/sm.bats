@@ -225,3 +225,16 @@ assert_rejected() {
     assert_rejected 'docker was not found on PATH'
     [ ! -e pass-calls ]
 }
+
+@test "explicit Compose dispatch accepts services named after sm subcommands" {
+    printf 'RCON_PASSWORD=minecraft/rcon\n' > .secrets
+
+    run "$sm" -- init enroll
+
+    [ "$status" -eq 0 ]
+    mapfile -d '' -t call < docker-call
+    [ "${#call[@]}" -eq 7 ]
+    [ "${call[4]}" = up ]
+    [ "${call[5]}" = init ]
+    [ "${call[6]}" = enroll ]
+}

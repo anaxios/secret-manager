@@ -113,9 +113,378 @@ cws_compose_up() {
     exec "$cws_docker" compose up "$@"
 }
 
+cws_label() {
+    local LC_ALL=C
+    [[ $1 =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] ||
+        cws_die 'expected a single hostname or repository label'
+}
+
+cws_fingerprint() {
+    [[ $1 =~ ^([0-9A-F]{40}|[0-9A-F]{64})$ ]] ||
+        cws_die 'expected a full uppercase GPG fingerprint'
+}
+
+cws_primary_fingerprint() {
+    awk -F: -v public_only="${1:-0}" '
+        $1 == "pub" || ($1 == "sec" && !public_only) { count++; primary = 1 }
+        $1 == "sec" && public_only { invalid = 1 }
+        $1 == "fpr" && primary { fingerprint = $10; primary = 0 }
+        END { if (invalid || count != 1 || fingerprint == "") exit 1; print fingerprint }
+    '
+}
+
+cws_state() {
+    umask 077
+    cws_home=${SM_STATE_DIR:-$HOME/.local/state/secret-manager}
+    [[ $cws_home == /* && $cws_home != *$'\n'* ]] || cws_die 'SM_STATE_DIR must be an absolute path'
+    cws_home=$(realpath -m -- "$cws_home") || cws_die 'could not resolve state directory'
+    [[ $cws_home != / ]] || cws_die 'state directory cannot be the filesystem root'
+    # OpenSSH expands percent tokens and environment references in configured file paths.
+    case $cws_home in
+        *[\"\\%\$]*|*$'\n'*) cws_die 'state directory contains characters unsupported by OpenSSH' ;;
+    esac
+    mkdir -p -- "$cws_home" || cws_die 'could not create state directory'
+    [[ -O $cws_home && $(stat -c '%a' -- "$cws_home") == 700 ]] ||
+        cws_die 'state directory must belong to the current user and have mode 0700'
+    exec {cws_lock}>"$cws_home/lock" || cws_die 'could not open state lock'
+    flock -x "$cws_lock" || cws_die 'could not lock state directory'
+    cws_tmp=$(mktemp -d "$cws_home/tmp.XXXXXXXX") || cws_die 'could not create temporary directory'
+    trap 'rm -rf -- "$cws_tmp"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+}
+
+cws_identity() {
+    local key=$1 name=$2 requested=${3-} uid fingerprint ssh_fingerprint
+    if [[ ! -f $key ]]; then
+        ssh-keygen -q -t ecdsa -b 384 -N '' -f "$key" || cws_die 'could not generate SSH identity'
+    fi
+    ssh-keygen -y -f "$key" > "$cws_tmp/identity.pub" || cws_die 'could not read SSH identity'
+    ssh_fingerprint=$(cws_ssh_fingerprint "$cws_tmp/identity.pub") || cws_die 'invalid identity'
+    uid="$name [$ssh_fingerprint]"
+    if [[ -n $requested ]]; then
+        cws_fingerprint "$requested"
+        fingerprint=$requested
+    else
+        if ! fingerprint=$(gpg --batch --with-colons --list-secret-keys "=$uid" 2>/dev/null |
+                cws_primary_fingerprint); then
+            gpg --quick-generate-key "$uid" || cws_die 'could not generate GPG identity'
+            fingerprint=$(gpg --batch --with-colons --list-secret-keys "=$uid" |
+                cws_primary_fingerprint) || cws_die 'could not identify the generated GPG key'
+        fi
+    fi
+    cws_fingerprint "$fingerprint"
+    [[ $(gpg --batch --with-colons --list-secret-keys "$fingerprint" |
+        cws_primary_fingerprint) == "$fingerprint" ]] || cws_die 'GPG secret key is unavailable'
+    printf '%s\n' "$fingerprint"
+}
+
+cws_ssh_fingerprint() {
+    local bits fingerprint description
+    local result
+    result=$(ssh-keygen -l -E sha256 -f "$1") || cws_die 'invalid SSH public key'
+    read -r bits fingerprint description <<< "$result"
+    [[ $bits == 384 && $description == *'(ECDSA)' &&
+        $fingerprint =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] ||
+        cws_die 'expected an ECDSA P-384 SSH public key'
+    printf '%s\n' "$fingerprint"
+}
+
+cws_read_ssh_key() {
+    local type key
+    read -r type key _ < "$1" || cws_die 'could not read SSH public key'
+    [[ $type == ecdsa-sha2-nistp384 && $key =~ ^[A-Za-z0-9+/]{182}==$ ]] ||
+        cws_die 'expected an ECDSA P-384 SSH public key'
+    printf '%s %s\n' "$type" "$key"
+}
+
+cws_init_consumer() {
+    [[ $# -eq 2 ]] || cws_die 'usage: sm init consumer HOST BUNDLE_DIR'
+    local host=$1 bundle=$2 fingerprint ssh_fingerprint
+    cws_label "$host"
+    cws_state
+    [[ ! -e $bundle && ! -L $bundle ]] || cws_die 'bundle destination already exists'
+    fingerprint=$(cws_identity "$cws_home/consumer-$host" "sm consumer $host <$host@sm.invalid>") ||
+        cws_die 'could not prepare consumer identity'
+    ssh_fingerprint=$(cws_ssh_fingerprint "$cws_tmp/identity.pub") ||
+        cws_die 'could not identify consumer SSH key'
+    mkdir -- "$cws_tmp/bundle" || cws_die 'could not stage bundle directory'
+    printf '%s\n' "$host" > "$cws_tmp/bundle/host" || cws_die 'could not record consumer hostname'
+    cp -- "$cws_tmp/identity.pub" "$cws_tmp/bundle/ssh.pub" || cws_die 'could not export SSH key'
+    gpg --batch --armor --export "$fingerprint" > "$cws_tmp/bundle/gpg.asc" || cws_die 'could not export GPG key'
+    [[ -s $cws_tmp/bundle/gpg.asc ]] || cws_die 'GPG key export is empty'
+    mkdir -- "$bundle" || cws_die 'could not create bundle directory'
+    cp -- "$cws_tmp/bundle/"{host,ssh.pub,gpg.asc} "$bundle/" || cws_die 'could not write enrollment bundle'
+    printf 'Host %s\nSSH %s\nGPG %s\n' "$host" "$ssh_fingerprint" "$fingerprint"
+}
+
+cws_admin_config() {
+    local line
+    if [[ -f $cws_home/admin ]]; then
+        mapfile -t cws_config < "$cws_home/admin" || cws_die 'could not read admin configuration'
+        [[ ${#cws_config[@]} == 6 && ${cws_config[5]} == v1 ]] || cws_die 'invalid admin configuration'
+    else
+        cws_config=()
+    fi
+    for line in "${cws_config[@]}"; do
+        [[ -n $line ]] || cws_die 'invalid admin configuration'
+    done
+}
+
+cws_admin_ssh() {
+    ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
+        -o "UserKnownHostsFile=\"$cws_home/known_hosts\"" -o GlobalKnownHostsFile=/dev/null "$@"
+}
+
+cws_grant() {
+    local role=$1 public_key=$2 label=$3
+    {
+        # These values are delivered to Bash over stdin, separate from the SSH command.
+        printf 'repo=%q\nrole=%q\npublic_key=%q\nlabel=%q\n' "$cws_repo" "$role" "$public_key" "$label"
+        cat <<'REMOTE'
+set -eu
+umask 077
+mkdir -p -- .ssh sm-stores
+chmod 700 -- .ssh sm-stores
+exec 9>.ssh/sm.lock
+flock -x 9
+repo_path=sm-stores/$repo.git
+key=${public_key#* }
+if [[ $role == publisher ]]; then
+    if [[ ! -d $repo_path ]]; then
+        tmp_repo=$(mktemp -d "sm-stores/.$repo.XXXXXXXX")
+        trap 'rm -rf -- "$tmp_repo"' EXIT
+        git init --bare --initial-branch=main -- "$tmp_repo" >&2
+        git --git-dir="$tmp_repo" config sm.publisherKey "$key"
+        git --git-dir="$tmp_repo" config receive.denyNonFastForwards true
+        git --git-dir="$tmp_repo" config receive.denyDeletes true
+        mv -T -- "$tmp_repo" "$repo_path"
+        trap - EXIT
+    fi
+    [[ $(git --git-dir="$repo_path" rev-parse --is-bare-repository) == true ]]
+    [[ $(git --git-dir="$repo_path" config sm.publisherKey) == "$key" ]]
+    git_command=git-receive-pack
+else
+    [[ $(git --git-dir="$repo_path" rev-parse --is-bare-repository) == true ]]
+    git_command=git-upload-pack
+fi
+entry="restrict,command=\"$git_command '$repo_path'\" $public_key sm:$repo:$label"
+touch -- .ssh/authorized_keys
+chmod 600 -- .ssh/authorized_keys
+# An unrestricted duplicate would bypass the restrictions on our entry.
+awk -v key="$key" -v expected="$entry" '
+    { for (i = 1; i <= NF; i++) if ($i == key) {
+        count++
+        if ($0 != expected || count > 1) conflict = 1
+    } }
+    END { if (conflict) exit 2; if (!count) exit 1 }
+' .ssh/authorized_keys && exit 0
+status=$?
+[[ $status == 1 ]] || exit "$status"
+temp=$(mktemp .ssh/sm-authorized-keys.XXXXXXXX)
+trap 'rm -f -- "$temp"' EXIT
+cat .ssh/authorized_keys > "$temp"
+printf '\n%s\n' "$entry" >> "$temp"
+mv -f -- "$temp" .ssh/authorized_keys
+REMOTE
+    } | cws_admin_ssh "$cws_target" bash -s
+}
+
+cws_store_git() {
+    git -C "$cws_store" "$@"
+}
+
+cws_publish() {
+    local ssh_command
+    printf -v ssh_command 'ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o %q -i %q' \
+        "UserKnownHostsFile=\"$cws_home/known_hosts\"" "$cws_home/publisher"
+    GIT_SSH_COMMAND=$ssh_command GIT_SSH_VARIANT=ssh cws_store_git push \
+        "ssh://$cws_target/~/sm-stores/$cws_repo.git" "$1:refs/heads/main"
+}
+
+cws_init_admin() {
+    [[ $# -eq 3 || $# -eq 4 ]] ||
+        cws_die 'usage: sm init admin USER@SERVER REPO KNOWN_HOSTS [MASTER_FINGERPRINT]'
+    local target=$1 repo=$2 known_hosts=$3 requested=${4-} fingerprint publisher publisher_fingerprint
+    local LC_ALL=C
+    [[ $target =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] ||
+        cws_die 'expected USER@SERVER'
+    cws_label "$repo"
+    [[ -f $known_hosts && -s $known_hosts ]] || cws_die 'provide a verified known_hosts file'
+    cws_state
+    cws_admin_config
+    cws_store=${PASSWORD_STORE_DIR:-$HOME/.password-store}
+    [[ $cws_store == /* && $cws_store != *$'\n'* ]] || cws_die 'password store must be an absolute path'
+    cws_store=$(realpath -m -- "$cws_store") || cws_die 'could not resolve password store path'
+    [[ $cws_store != / && $cws_home != "$cws_store" && $cws_home != "$cws_store/"* &&
+        $cws_store != "$cws_home/"* ]] || cws_die 'state and password store directories must be separate'
+    if (( ${#cws_config[@]} )); then
+        [[ ${cws_config[0]} == "$target" && ${cws_config[1]} == "$repo" &&
+            ${cws_config[2]} == "$cws_store" &&
+            ( -z $requested || ${cws_config[3]} == "$requested" ) ]] ||
+            cws_die 'requested settings conflict with the configured store'
+        cmp -s -- "$known_hosts" "$cws_home/known_hosts" ||
+            cws_die 'server host keys conflict with the configured store'
+        [[ -f $cws_home/publisher ]] || cws_die 'publisher SSH private key is missing'
+        requested=${cws_config[3]}
+    else
+        if [[ -e $cws_store ]]; then
+            [[ -d $cws_store && -z $(ls -A -- "$cws_store") ]] ||
+                cws_die 'initialization requires an empty password store'
+        fi
+        cp -- "$known_hosts" "$cws_home/known_hosts" || cws_die 'could not save server host keys'
+    fi
+    fingerprint=$(cws_identity "$cws_home/publisher" "sm admin $repo <$repo@sm.invalid>" "$requested") ||
+        cws_die 'could not prepare admin identity'
+    publisher_fingerprint=$(cws_ssh_fingerprint "$cws_tmp/identity.pub") || cws_die 'could not identify publisher key'
+    if (( ${#cws_config[@]} )); then
+        [[ ${cws_config[4]} == "$publisher_fingerprint" ]] || cws_die 'publisher key conflicts with the configured store'
+    else
+        printf '%s\n' "$target" "$repo" "$cws_store" "$fingerprint" "$publisher_fingerprint" v1 > "$cws_tmp/admin" ||
+            cws_die 'could not prepare admin configuration'
+        mv -- "$cws_tmp/admin" "$cws_home/admin" || cws_die 'could not save admin configuration'
+    fi
+    cws_target=$target
+    cws_repo=$repo
+    if [[ ! -d $cws_store/.git ]]; then
+        mkdir -p -- "$cws_store" || cws_die 'could not create local store'
+        git init --initial-branch=main -- "$cws_store" || cws_die 'could not initialize local store'
+    fi
+    [[ $(cws_store_git symbolic-ref --short HEAD) == main ]] ||
+        cws_die 'the local store must be on its main branch'
+    if ! cws_store_git rev-parse --verify HEAD >/dev/null 2>&1; then
+        [[ ! -L $cws_store/.gpg-id ]] || cws_die 'master recipient file is a symbolic link'
+        printf '%s\n' "$fingerprint" > "$cws_store/.gpg-id" || cws_die 'could not write master recipient'
+        if ! cws_store_git add -- .gpg-id || ! cws_store_git commit --only -m 'Initialize encrypted password store' -- .gpg-id; then
+            cws_die 'could not commit initial recipients'
+        fi
+    fi
+    [[ $(cws_store_git show HEAD:.gpg-id) == "$fingerprint" ]] ||
+        cws_die 'master recipient conflicts with the configured store'
+    [[ $(<"$cws_store/.gpg-id") == "$fingerprint" ]] ||
+        cws_die 'working copy of master recipient conflicts with the configured store'
+    publisher=$(cws_read_ssh_key "$cws_tmp/identity.pub") || cws_die 'invalid publisher key'
+    cws_grant publisher "$publisher" publisher || cws_die 'could not provision repository and publisher access'
+    cws_publish HEAD || cws_die 'could not publish the store; retry initialization'
+    printf 'Admin store %s\nGPG %s\nSSH %s\n' "$cws_store" "$fingerprint" "$publisher_fingerprint"
+}
+
+cws_init() {
+    case ${1-} in
+        admin) shift; cws_init_admin "$@" ;;
+        consumer) shift; cws_init_consumer "$@" ;;
+        *) cws_die 'usage: sm init admin|consumer ...' ;;
+    esac
+}
+
+cws_prepare_enrollment() {
+    local host=$1 master=$2 fingerprint=$3 ssh_fingerprint=$4
+    local candidate=$cws_tmp/candidate dir entry name email
+    git clone --quiet --no-hardlinks -- "$cws_store" "$candidate" ||
+        cws_die 'could not stage a copy of the store'
+    dir=$candidate/hosts/$host
+    [[ ! -L $candidate/hosts && ! -L $dir ]] || cws_die 'host directory contains a symbolic link'
+    mkdir -p -- "$dir" || cws_die 'could not create host directory'
+    find "$dir" \( -type l -o -type f -name .gpg-id ! -path "$dir/.gpg-id" \) -print0 > "$cws_tmp/unsafe" ||
+        cws_die 'could not inspect host directory'
+    [[ ! -s $cws_tmp/unsafe ]] || cws_die 'host directory contains symbolic links or nested recipients'
+    gpg --no-options --batch --trust-model always --recipient "$master" --recipient "$fingerprint" \
+        --encrypt </dev/null >/dev/null || cws_die 'could not encrypt for verified recipients'
+    find "$dir" -type f -name '*.gpg' -print0 > "$cws_tmp/entries" ||
+        cws_die 'could not enumerate host entries'
+    while IFS= read -r -d '' entry; do
+        if ! (set -o pipefail
+            gpg --decrypt -- "$entry" |
+                gpg --no-options --batch --trust-model always --recipient "$master" \
+                    --recipient "$fingerprint" --encrypt > "$cws_tmp/ciphertext"); then
+            cws_die 'could not re-encrypt host entries'
+        fi
+        mv -- "$cws_tmp/ciphertext" "$entry" || cws_die 'could not stage encrypted entry'
+    done < "$cws_tmp/entries"
+    printf '%s\n' "$master" "$fingerprint" > "$dir/.gpg-id" || cws_die 'could not stage recipient settings'
+    printf '%s\n' "$ssh_fingerprint" "$fingerprint" > "$dir/.sm-enrollment" || cws_die 'could not stage enrollment record'
+    name=$(cws_store_git config user.name) || name=${GIT_AUTHOR_NAME:-}
+    email=$(cws_store_git config user.email) || email=${GIT_AUTHOR_EMAIL:-}
+    git -C "$candidate" add -u -- "hosts/$host" || cws_die 'could not stage encrypted entries'
+    git -C "$candidate" add -f -- "hosts/$host/.gpg-id" "hosts/$host/.sm-enrollment" ||
+        cws_die 'could not stage enrollment metadata'
+    git -C "$candidate" -c "user.name=$name" -c "user.email=$email" commit -m "Enroll host $host" ||
+        cws_die 'could not commit enrollment'
+    cws_store_git fetch --no-tags -- "$candidate" "HEAD:refs/sm/pending/$host" ||
+        cws_die 'could not save pending enrollment'
+}
+
+cws_enroll() {
+    [[ $# == 4 ]] || cws_die 'usage: sm enroll HOST BUNDLE_DIR SSH_FINGERPRINT GPG_FINGERPRINT'
+    local host=$1 bundle=$2 ssh_fingerprint=$3 fingerprint=$4 public_key master pending ref record published
+    cws_label "$host"
+    cws_fingerprint "$fingerprint"
+    cws_state
+    cws_admin_config
+    (( ${#cws_config[@]} )) || cws_die 'initialize the admin store first'
+    cws_target=${cws_config[0]}
+    cws_repo=${cws_config[1]}
+    cws_store=${cws_config[2]}
+    master=${cws_config[3]}
+    [[ $fingerprint != "$master" ]] || cws_die 'consumer must have a separate GPG identity'
+    [[ $ssh_fingerprint != "${cws_config[4]}" ]] || cws_die 'consumer must have a separate SSH identity'
+    [[ -f $bundle/host && -f $bundle/gpg.asc && -f $bundle/ssh.pub ]] ||
+        cws_die 'incomplete enrollment bundle'
+    [[ $(<"$bundle/host") == "$host" ]] || cws_die 'bundle hostname does not match requested host'
+    public_key=$(cws_read_ssh_key "$bundle/ssh.pub") || cws_die 'invalid bundle SSH key'
+    printf '%s\n' "$public_key" > "$cws_tmp/consumer.pub" || cws_die 'could not stage consumer SSH key'
+    [[ $(cws_ssh_fingerprint "$cws_tmp/consumer.pub") == "$ssh_fingerprint" ]] ||
+        cws_die 'consumer SSH fingerprint mismatch'
+    cp -- "$bundle/gpg.asc" "$cws_tmp/consumer.asc" || cws_die 'could not stage consumer GPG key'
+    [[ $(gpg --batch --with-colons --import-options show-only --dry-run --import "$cws_tmp/consumer.asc" |
+        cws_primary_fingerprint 1) == "$fingerprint" ]] || cws_die 'consumer GPG fingerprint mismatch'
+    local status
+    status=$(cws_store_git status --porcelain --untracked-files=all) || cws_die 'admin store is unavailable'
+    [[ -z $status && $(cws_store_git symbolic-ref --short HEAD) == main &&
+        $(cws_store_git show HEAD:.gpg-id) == "$master" ]] ||
+        cws_die 'admin store must be clean on main with its configured master recipient'
+    ref=refs/sm/pending/$host
+    pending=$(cws_store_git for-each-ref --format='%(refname)' refs/sm/pending/) ||
+        cws_die 'could not check pending enrollments'
+    [[ -z $pending || $pending == "$ref" ]] || cws_die 'finish the pending enrollment first'
+    record=hosts/$host/.sm-enrollment
+    if cws_store_git grep -q -E -e "^($fingerprint|${ssh_fingerprint//+/[+]})$" HEAD -- \
+            ':(glob)hosts/*/.sm-enrollment' ":(exclude)$record"; then
+        cws_die 'consumer key is already enrolled for another host'
+    elif [[ $? != 1 ]]; then
+        cws_die 'could not check existing enrollment keys'
+    fi
+    published=HEAD
+    if [[ -n $pending ]]; then
+        published=$ref
+        [[ $(cws_store_git rev-parse "$ref^") == "$(cws_store_git rev-parse HEAD)" ||
+            $(cws_store_git rev-parse "$ref") == "$(cws_store_git rev-parse HEAD)" ]] ||
+            cws_die 'admin store changed since enrollment was prepared'
+    elif ! cws_store_git cat-file -e "HEAD:$record" 2>/dev/null; then
+        gpg --batch --import "$cws_tmp/consumer.asc" || cws_die 'could not import consumer GPG key'
+        cws_prepare_enrollment "$host" "$master" "$fingerprint" "$ssh_fingerprint"
+        published=$ref
+        pending=$ref
+    fi
+    [[ $(cws_store_git show "$published:$record") == "$ssh_fingerprint"$'\n'"$fingerprint" ]] ||
+        cws_die 'host already has different keys; key replacement is required'
+    [[ $(cws_store_git show "$published:hosts/$host/.gpg-id") == "$master"$'\n'"$fingerprint" ]] ||
+        cws_die 'host recipients differ from the enrollment record'
+    cws_publish "$published" || cws_die 'could not publish enrollment; retry with the same keys'
+    cws_store_git merge --ff-only "$published" || cws_die 'published enrollment; local update is pending'
+    cws_grant consumer "$public_key" "consumer-$host" ||
+        cws_die 'published enrollment; SSH access grant is pending, retry with the same keys'
+    if [[ -n $pending ]]; then
+        cws_store_git update-ref -d "$ref" || cws_die 'could not clear pending enrollment'
+    fi
+    printf 'Enrolled %s\n' "$host"
+}
+
 cws_dispatch() {
     case ${1-} in
-        # Add named subcommand handlers before the default Compose invocation.
+        init) shift; cws_init "$@" ;;
+        enroll) shift; cws_enroll "$@" ;;
+        --) shift; cws_compose_up "$@" ;;
         *) cws_compose_up "$@" ;;
     esac
 }

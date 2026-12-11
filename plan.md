@@ -60,23 +60,23 @@ The host’s GPG public key is added as a recipient for its own `pass` directory
 
 With one shared bare repository, every consumer can fetch the encrypted files, entry names, and history exposed by that repository. Per-directory GPG recipients limit which secret values each host can decrypt. Use separate bare repositories per host or trust group if entry names and history also need to be isolated.
 
-### Proposed commands
+### Commands
 
 | Command | Responsibility |
 | --- | --- |
-| `sm init` | Set up the admin store and bare Git remote with a separate publisher identity. |
+| `sm init admin` and `sm init consumer` | Set up the admin store, bare Git remote, and consumer identities. |
 | `sm enroll HOST` | Register the host’s public keys and configure its directory’s recipients. |
-| `sm sync` | Fetch updates into the consumer’s local store. |
-| `sm revoke HOST` | Remove the host’s Git access and exclude its key from future encryption. |
+| `sm sync` | Planned. Fetch updates into the consumer’s local store. |
+| `sm revoke HOST` | Planned. Remove the host’s Git access and exclude its key from future encryption. |
 
-Dispatch proposed subcommands by the first argument. When no subcommand matches, forward all arguments to Compose startup.
+Dispatch subcommands by the first argument. When no subcommand matches, forward all arguments to Compose startup. Use a leading `--` to forward a service named `init` or `enroll`.
 
 ### First milestone: initialize the store and enroll one host
 
-Implement this milestone after the command dispatch change lands. Keep no-argument startup and Compose flag forwarding covered by regression tests. Before releasing the subcommands, document how to start a Compose service named `init` or `enroll` and assess the new reserved names under the versioning policy.
+The initialization and enrollment commands use ECDSA P-384 for publisher and consumer SSH identities. See the [README](README.md#initialize-a-shared-store-and-enroll-a-host) for invocation and prerequisites.
 
-1. **Initialize on the admin machine.** `sm init` creates the local encrypted store and provisions a dedicated bare repository through the server's administrative SSH connection. It generates or imports the master GPG key, creates a separate SSH publisher identity, and records their fingerprints and the verified server host key in local configuration. Keep private keys in the admin's GPG keyring and SSH key directory, outside the store and Git history. Configure the root `.gpg-id` for the master key and publish the initial commit. If a previous run already configured the same store, reuse its identities and continue from the last completed step. Stop if the requested remote or fingerprints conflict with existing configuration.
-2. **Prepare the consumer identity.** Provide a consumer mode of `sm init` that generates or reuses local SSH and GPG keys and exports an enrollment bundle containing the hostname and both public keys. Keep the private keys in the consumer's SSH key directory and GPG keyring. Show the SSH and full GPG fingerprints on the consumer so the admin can verify them over a trusted channel independent of the bundle.
+1. **Initialize on the admin machine.** `sm init` creates the local encrypted store and provisions a dedicated bare repository through the server's administrative SSH connection. It generates a master GPG key or uses a secret key already imported into the admin keyring, creates a separate SSH publisher identity, and records their fingerprints and the verified server host key in local configuration. Keep private keys in the admin's GPG keyring and SSH key directory, outside the store and Git history. Configure the root `.gpg-id` for the master key and publish the initial commit. If a previous run already configured the same store, reuse its identities and continue from the last completed step. Stop if the requested remote or fingerprints conflict with existing configuration.
+2. **Prepare the consumer identity.** `sm init consumer` generates or reuses local SSH and GPG keys and exports an enrollment bundle containing the hostname and both public keys. Keep the private keys in the consumer's SSH key directory and GPG keyring. Show the SSH and full GPG fingerprints on the consumer so the admin can verify them over a trusted channel independent of the bundle.
 3. **Enroll on the admin machine.** `sm enroll HOST` checks that the bundle names the requested host and verifies both fingerprints before making changes. Accept a single hostname label as the directory name. Record the verified fingerprints, set `hosts/HOST/.gpg-id` to the master and consumer fingerprints, and re-encrypt any existing entries in that directory. Commit and publish those changes before granting the consumer's SSH key access. Restrict that key to fetching the designated repository, with interactive shells and forwarding disabled. Keep publisher and server administration access separate from consumer access.
 4. **Recover from interruptions.** Serialize enrollment for the store. Stage recipient and ciphertext changes together and publish with a normal fast-forward push. If publication fails, keep the prepared commit for retry and withhold SSH access. If SSH provisioning fails after publication, report the pending access grant and retry it with the same verified keys. On retry, check both the published commit and the server grant before reporting success. If an existing host presents a different fingerprint, stop and require an explicit key replacement workflow.
 
